@@ -1,0 +1,754 @@
+import React, { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  LogOut,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import {
+  Category,
+  CouponCode,
+  LifecycleConfig,
+  OrderRecord,
+  OrderStatus,
+  Product,
+  ReturnRequest,
+  StoreSettings,
+  SupportTicket,
+  VisitedCustomer,
+} from '../types/store';
+import { AdminOrdersTab } from './admin/AdminOrdersTab';
+import { AdminCatalogTab } from './admin/AdminCatalogTab';
+import { AdminReturnsTab } from './admin/AdminReturnsTab';
+import { AdminReviewsTab } from './admin/AdminReviewsTab';
+import {
+  AdminCouponsTab,
+  AdminCustomersTab,
+  AdminStoreEditorTab,
+  AdminSupabaseTab,
+} from './admin/AdminSettingsTabs';
+
+/* =========================
+ * ADMIN PASSWORD GATE MODAL
+ * ========================= */
+interface AdminPassModalProps {
+  open: boolean;
+  expectedPassword: string;
+  onClose: () => void;
+  onUnlock: () => void;
+  onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export const AdminPassModal: React.FC<AdminPassModalProps> = ({
+  open,
+  expectedPassword,
+  onClose,
+  onUnlock,
+  onToast,
+}) => {
+  const [pass, setPass] = useState('');
+
+  if (!open) return null;
+
+  const verify = () => {
+    if (pass === (expectedPassword || 'admin123')) {
+      setPass('');
+      onUnlock();
+    } else {
+      onToast('Incorrect Admin Password', 'error');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-modal space-y-4 border border-slate-200">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <div className="w-9 h-9 rounded-xl bg-slate-900 text-amber-400 flex items-center justify-center">
+              <Lock className="w-4 h-4" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm text-slate-900">Admin Console</h3>
+              <p className="text-[11px] text-slate-500">Restricted Store Management</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close admin login"
+            className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <input
+          type="password"
+          value={pass}
+          onChange={(e) => setPass(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') verify();
+          }}
+          placeholder="Enter admin password"
+          className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
+          autoFocus
+        />
+
+        <button
+          type="button"
+          onClick={verify}
+          className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold"
+        >
+          Unlock Admin Dashboard
+        </button>
+      </div>
+    </div>
+  );
+};
+
+/* =========================
+ * FULL ADMIN DASHBOARD
+ * ========================= */
+export type AdminTabKey =
+  | 'orders'
+  | 'products'
+  | 'reviews'
+  | 'coupons'
+  | 'returns'
+  | 'editor'
+  | 'customers'
+  | 'supabase';
+
+interface AdminDashboardProps {
+  settings: StoreSettings;
+  categories: Category[];
+  products: Product[];
+  orders: OrderRecord[];
+  coupons: CouponCode[];
+  lifecycleConfig: LifecycleConfig;
+  returnRequests: ReturnRequest[];
+  tickets: SupportTicket[];
+  visitedCustomers: VisitedCustomer[];
+  supabaseUrl: string;
+  supabaseKey: string;
+  cloudConnected: boolean;
+  cloudError: string;
+  onExit: () => void;
+  onSaveLifecycleConfig: (cfg: LifecycleConfig) => void;
+  onUpdateOrderStatus: (orderId: string, status: OrderStatus, adminCancelReason?: string) => void;
+  onSaveOrderTracking: (
+    orderId: string,
+    tracking: {
+      status?: OrderStatus;
+      courier_name: string;
+      tracking_id: string;
+      tracking_url: string;
+    }
+  ) => void;
+  onDeleteOrder: (orderId: string) => void;
+  onOpenInvoice: (order: OrderRecord) => void;
+  onAddCategory: (name: string, emoji: string) => void;
+  onUpdateCategoryEmoji: (catId: string, emoji: string) => void;
+  onRemoveCategory: (catId: string) => void;
+  onAddSubcategory: (parentName: string, subName: string) => void;
+  onRemoveSubcategory: (catId: string, subName: string) => void;
+  onSaveProduct: (product: Omit<Product, 'id' | 'reviews'>, editId?: string) => void;
+  onDeleteProduct: (productId: string) => void;
+  onAddCoupon: (coupon: CouponCode) => void;
+  onToggleCoupon: (code: string) => void;
+  onDeleteCoupon: (code: string) => void;
+  onApproveReturn: (retId: string, companyName: string, note: string) => void;
+  onRejectReturn: (retId: string, reason: string) => void;
+  onDeleteReturnRequest: (retId: string) => void;
+  onReplyTicket: (ticketId: string, replyText: string) => void;
+  onDeleteTicket: (ticketId: string) => void;
+  onClearOrderLogEntry: (orderId: string) => void;
+  onSaveSettings: (next: StoreSettings) => void;
+  onDeleteCustomer: (customerKey: string) => void;
+  onDeleteReview: (productId: string, reviewIndex: number) => void;
+  onAddAdminReview: (
+    productId: string,
+    reviewerName: string,
+    rating: number,
+    comment: string,
+    photos: string[]
+  ) => void;
+  onConnectSupabase: (url: string, key: string) => Promise<void>;
+  onPushToCloud: () => Promise<void>;
+  onPullFromCloud: () => Promise<void>;
+  onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
+  const [activeTab, setActiveTab] = useState<AdminTabKey>('orders');
+
+  // Modals for Admin Cancel, Approve Return, Reject Return, Proof Photo Zoom
+  const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
+  const [cancelReasonText, setCancelReasonText] = useState('');
+
+  const [approveModalRet, setApproveModalRet] = useState<ReturnRequest | null>(null);
+  const [approveCompany, setApproveCompany] = useState('ZIVOKAM CLOTHES');
+  const [approveNote, setApproveNote] = useState('');
+
+  const [rejectModalRet, setRejectModalRet] = useState<ReturnRequest | null>(null);
+  const [rejectReasonText, setRejectReasonText] = useState('');
+
+  const [photoViewer, setPhotoViewer] = useState<{ ret: ReturnRequest; index: number } | null>(
+    null
+  );
+
+  // KPI calculations (fixing the original HTML bug where customers KPI used wrong field)
+  const netSales = props.orders
+    .filter((o) => o.status !== 'Cancelled')
+    .reduce((sum, o) => sum + Number(o.total || 0), 0);
+
+  const orderedPhones = new Set(
+    props.orders.map((o) => (o.customer_phone || o.customer_name || '').trim()).filter(Boolean)
+  );
+  const newCustomersOfferCount = props.visitedCustomers.filter((v) => {
+    const k = (v.phone || v.name || '').trim();
+    return k && !orderedPhones.has(k);
+  }).length;
+
+  const pendingReturnsCount = props.returnRequests.filter(
+    (r) => r.status === 'Return Requested'
+  ).length;
+
+  const totalReviewsCount = props.products.reduce(
+    (sum, p) => sum + (p.reviews?.length || 0),
+    0
+  );
+
+  const handleStatusSelect = (orderId: string, newStatus: OrderStatus) => {
+    if (newStatus === 'Cancelled') {
+      setCancelModalOrderId(orderId);
+      setCancelReasonText('');
+      return;
+    }
+    props.onUpdateOrderStatus(orderId, newStatus);
+  };
+
+  const tabs: Array<{ key: AdminTabKey; label: string }> = [
+    { key: 'orders', label: 'Orders & Excel Export' },
+    { key: 'products', label: 'Products & Catalog' },
+    {
+      key: 'reviews',
+      label:
+        totalReviewsCount > 0 ? `Product Reviews (${totalReviewsCount})` : 'Product Reviews',
+    },
+    { key: 'coupons', label: 'Coupon Codes' },
+    {
+      key: 'returns',
+      label:
+        pendingReturnsCount > 0
+          ? `Returns & Complaints (${pendingReturnsCount})`
+          : 'Returns & Complaints',
+    },
+    { key: 'editor', label: 'A-to-Z Store Editor' },
+    { key: 'customers', label: 'Customers' },
+    { key: 'supabase', label: 'Supabase Live Cloud' },
+  ];
+
+  return (
+    <div className="min-h-screen bg-slate-100 pb-16">
+      {/* Admin Top Header */}
+      <header className="sticky top-0 z-40 bg-slate-900 text-white border-b border-slate-800 shadow-lg">
+        <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-brand flex items-center justify-center shadow-sm">
+              <ShieldAlert className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <h1 className="text-base sm:text-lg font-extrabold tracking-tight">
+                {props.settings.storeName} Admin Dashboard
+              </h1>
+              <p className="text-[11px] text-slate-400">
+                {props.cloudConnected ? 'Supabase Live Cloud Active' : 'Local Browser Vault Active'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+              <span>Up</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' })
+              }
+              className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+              <span>Down</span>
+            </button>
+            <button
+              type="button"
+              onClick={props.onExit}
+              className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Exit Admin</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Tab Bar */}
+        <div className="max-w-7xl mx-auto px-4 flex items-center gap-2 overflow-x-auto no-scrollbar pb-3">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                  active
+                    ? 'bg-brand text-white'
+                    : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto px-4 pt-6 space-y-6">
+        {/* 5 KPI Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4 tabular-nums">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <span className="text-[11px] font-bold uppercase text-slate-400">Net Sales Revenue</span>
+            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹{netSales}</p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <span className="text-[11px] font-bold uppercase text-slate-400">Total Orders</span>
+            <p className="text-xl sm:text-2xl font-extrabold text-brand mt-1">
+              {props.orders.length}
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <span className="text-[11px] font-bold uppercase text-slate-400">Catalog Categories</span>
+            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
+              {props.categories.length}
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200">
+            <span className="text-[11px] font-bold uppercase text-slate-400">Store Products</span>
+            <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">
+              {props.products.length}
+            </p>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 col-span-2 md:col-span-1">
+            <span className="text-[11px] font-bold uppercase text-slate-400">
+              New Customers (Offer Eligible)
+            </span>
+            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
+              {newCustomersOfferCount}
+            </p>
+          </div>
+        </div>
+
+        {/* Active Tab View */}
+        {activeTab === 'orders' && (
+          <AdminOrdersTab
+            orders={props.orders}
+            products={props.products}
+            lifecycleConfig={props.lifecycleConfig}
+            pendingReturnsCount={pendingReturnsCount}
+            onSaveLifecycleConfig={props.onSaveLifecycleConfig}
+            onChangeOrderStatus={handleStatusSelect}
+            onSaveOrderTracking={props.onSaveOrderTracking}
+            onDeleteOrder={props.onDeleteOrder}
+            onOpenInvoice={props.onOpenInvoice}
+            onJumpToReturns={() => setActiveTab('returns')}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'products' && (
+          <AdminCatalogTab
+            categories={props.categories}
+            products={props.products}
+            onAddCategory={props.onAddCategory}
+            onUpdateCategoryEmoji={props.onUpdateCategoryEmoji}
+            onRemoveCategory={props.onRemoveCategory}
+            onAddSubcategory={props.onAddSubcategory}
+            onRemoveSubcategory={props.onRemoveSubcategory}
+            onSaveProduct={props.onSaveProduct}
+            onDeleteProduct={props.onDeleteProduct}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'reviews' && (
+          <AdminReviewsTab
+            products={props.products}
+            onDeleteReview={props.onDeleteReview}
+            onAddAdminReview={props.onAddAdminReview}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'coupons' && (
+          <AdminCouponsTab
+            coupons={props.coupons}
+            onAddCoupon={props.onAddCoupon}
+            onToggleCoupon={props.onToggleCoupon}
+            onDeleteCoupon={props.onDeleteCoupon}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'returns' && (
+          <AdminReturnsTab
+            orders={props.orders}
+            products={props.products}
+            returnRequests={props.returnRequests}
+            tickets={props.tickets}
+            onAcceptReturnModal={(ret) => {
+              setApproveModalRet(ret);
+              setApproveCompany(ret.approveCompany || 'ZIVOKAM CLOTHES');
+              setApproveNote(ret.approveNote || '');
+            }}
+            onRejectReturnModal={(ret) => {
+              setRejectModalRet(ret);
+              setRejectReasonText(ret.rejectReason || '');
+            }}
+            onDeleteReturnRequest={props.onDeleteReturnRequest}
+            onReplyTicket={props.onReplyTicket}
+            onDeleteTicket={props.onDeleteTicket}
+            onClearOrderLogEntry={props.onClearOrderLogEntry}
+            onOpenProofPhoto={(ret, index) => setPhotoViewer({ ret, index })}
+          />
+        )}
+
+        {activeTab === 'editor' && (
+          <AdminStoreEditorTab settings={props.settings} onSaveSettings={props.onSaveSettings} />
+        )}
+
+        {activeTab === 'customers' && (
+          <AdminCustomersTab
+            visitedCustomers={props.visitedCustomers}
+            orders={props.orders}
+            products={props.products}
+            onDeleteCustomer={props.onDeleteCustomer}
+            onJumpToReviews={() => setActiveTab('reviews')}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'supabase' && (
+          <AdminSupabaseTab
+            supabaseUrl={props.supabaseUrl}
+            supabaseKey={props.supabaseKey}
+            cloudConnected={props.cloudConnected}
+            cloudError={props.cloudError}
+            onConnect={props.onConnectSupabase}
+            onPushToCloud={props.onPushToCloud}
+            onPullFromCloud={props.onPullFromCloud}
+            onToast={props.onToast}
+          />
+        )}
+      </div>
+
+      {/* Admin Cancel Reason Modal */}
+      {cancelModalOrderId && (
+        <div className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Cancel Order {cancelModalOrderId}</h3>
+              <button
+                type="button"
+                onClick={() => setCancelModalOrderId(null)}
+                className="px-2 py-1 rounded bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Item Out of Stock',
+                  'Address Incomplete / Unreachable',
+                  'Payment / UTR Verification Failed',
+                  'Customer Requested Cancellation',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setCancelReasonText(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 font-semibold text-slate-700 text-[11px]"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={cancelReasonText}
+                onChange={(e) => setCancelReasonText(e.target.value)}
+                placeholder="Write cancellation reason visible to customer..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-brand"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCancelModalOrderId(null)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 font-bold"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!cancelReasonText.trim()) {
+                      props.onToast('Please write a cancellation reason', 'error');
+                      return;
+                    }
+                    props.onUpdateOrderStatus(
+                      cancelModalOrderId,
+                      'Cancelled',
+                      cancelReasonText.trim()
+                    );
+                    setCancelModalOrderId(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                >
+                  Confirm Admin Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Accept Return & Add Note Modal */}
+      {approveModalRet && (
+        <div className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-emerald-900 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Accept Return · {approveModalRet.orderId}</h3>
+              <button
+                type="button"
+                onClick={() => setApproveModalRet(null)}
+                className="px-2 py-1 rounded bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div>
+                <label className="font-bold text-slate-700 block mb-1">Company Header Label</label>
+                <input
+                  type="text"
+                  value={approveCompany}
+                  onChange={(e) => setApproveCompany(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-xl font-bold"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Pickup scheduled in 24-48 hours. Keep product in original packing with tags.',
+                  'Return approved! Refund will be processed to UPI within 3-5 working days after pickup.',
+                  'Replacement dispatch initiated after quality inspection at pickup.',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setApproveNote(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-[11px] text-left"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={approveNote}
+                onChange={(e) => setApproveNote(e.target.value)}
+                placeholder="Write return instructions / refund timeline for customer..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-emerald-600"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setApproveModalRet(null)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 font-bold"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    props.onApproveReturn(
+                      approveModalRet.id,
+                      approveCompany.trim() || 'ZIVOKAM CLOTHES',
+                      approveNote.trim() ||
+                        'Return request approved. Our pickup partner will contact you within 48 hours.'
+                    );
+                    setApproveModalRet(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                >
+                  Approve Return &amp; Send Note
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reject Return Modal */}
+      {rejectModalRet && (
+        <div className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white w-full max-w-md rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-rose-900 text-white flex items-center justify-between">
+              <h3 className="text-sm font-bold">Reject Return · {rejectModalRet.orderId}</h3>
+              <button
+                type="button"
+                onClick={() => setRejectModalRet(null)}
+                className="px-2 py-1 rounded bg-white/10"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Proof photos/video do not clearly match the ordered product.',
+                  'Product appears used, washed, or missing original tags/packaging.',
+                  'Return request submitted outside eligible return window.',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRejectReasonText(preset)}
+                    className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-900 font-semibold text-[11px] text-left"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={rejectReasonText}
+                onChange={(e) => setRejectReasonText(e.target.value)}
+                placeholder="Write rejection reason visible to customer..."
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-rose-600"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRejectModalRet(null)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-100 font-bold"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!rejectReasonText.trim()) {
+                      props.onToast('Please specify rejection reason', 'error');
+                      return;
+                    }
+                    props.onRejectReturn(rejectModalRet.id, rejectReasonText.trim());
+                    setRejectModalRet(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold"
+                >
+                  Confirm Reject
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Proof Photo Zoom Viewer Modal */}
+      {photoViewer && (
+        <div
+          className="fixed inset-0 z-[90] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPhotoViewer(null);
+          }}
+        >
+          <div className="bg-white rounded-2xl max-w-3xl w-full overflow-hidden shadow-2xl">
+            <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between text-xs">
+              <span className="font-bold">
+                {photoViewer.ret.photoPreviews[photoViewer.index]?.label || 'Proof Photo'} · Order{' '}
+                {photoViewer.ret.orderId}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPhotoViewer(null)}
+                className="px-2.5 py-1 rounded bg-white/10"
+              >
+                ✕ Close
+              </button>
+            </div>
+            <div className="p-4 bg-slate-100 flex items-center justify-center max-h-[75vh]">
+              {photoViewer.ret.photoPreviews[photoViewer.index]?.dataUrl ? (
+                <img
+                  src={photoViewer.ret.photoPreviews[photoViewer.index].dataUrl}
+                  alt="Return proof"
+                  className="max-h-[68vh] w-auto rounded-xl object-contain"
+                />
+              ) : (
+                <p className="text-xs text-slate-500">Preview unavailable</p>
+              )}
+            </div>
+            <div className="px-4 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                disabled={photoViewer.index <= 0}
+                onClick={() =>
+                  setPhotoViewer((prev) =>
+                    prev && prev.index > 0 ? { ...prev, index: prev.index - 1 } : prev
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold disabled:opacity-40 inline-flex items-center gap-1"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Previous</span>
+              </button>
+              <span className="font-bold text-slate-600 tabular-nums">
+                {photoViewer.index + 1} / {photoViewer.ret.photoPreviews.length}
+              </span>
+              <button
+                type="button"
+                disabled={photoViewer.index >= photoViewer.ret.photoPreviews.length - 1}
+                onClick={() =>
+                  setPhotoViewer((prev) =>
+                    prev && prev.index < prev.ret.photoPreviews.length - 1
+                      ? { ...prev, index: prev.index + 1 }
+                      : prev
+                  )
+                }
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 font-bold disabled:opacity-40 inline-flex items-center gap-1"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
