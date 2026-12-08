@@ -157,13 +157,33 @@ function migrateZivokamBrand(s: StoreSettings): { next: StoreSettings; changed: 
 
 export default function App() {
   /* =========================
+   * BOOT CLOUD & CACHE CHECK
+   * ========================= */
+  const envSupabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+  const envSupabaseKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  let savedSbUrl = '';
+  let savedSbKey = '';
+  let hasLocalProdsOnBoot = false;
+  try {
+    savedSbUrl = localStorage.getItem(STORAGE_KEYS.SB_URL) || '';
+    savedSbKey = localStorage.getItem(STORAGE_KEYS.SB_KEY) || '';
+    hasLocalProdsOnBoot = Boolean(localStorage.getItem(STORAGE_KEYS.PRODUCTS));
+  } catch {
+    // Ignore storage access errors
+  }
+  const hasBootCloudCreds = Boolean(
+    (envSupabaseUrl || savedSbUrl) && (envSupabaseKey || savedSbKey)
+  );
+  const hadLocalProductsOnBootRef = useRef(hasLocalProdsOnBoot);
+
+  /* =========================
    * PERSISTENT APPLICATION STATE
    * ========================= */
   const [categories, setCategories] = useState<Category[]>(() =>
     loadJson(STORAGE_KEYS.CATEGORIES, INITIAL_CATEGORIES)
   );
   const [products, setProducts] = useState<Product[]>(() =>
-    loadJson(STORAGE_KEYS.PRODUCTS, INITIAL_PRODUCTS)
+    loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS)
   );
   const [orders, setOrders] = useState<OrderRecord[]>(() => loadJson(STORAGE_KEYS.ORDERS, []));
   const [coupons, setCoupons] = useState<CouponCode[]>(() =>
@@ -205,16 +225,12 @@ export default function App() {
   /* =========================
    * SUPABASE CLOUD STATE
    * ========================= */
-  const envSupabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
-  const envSupabaseKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
-
-  const [supabaseUrl, setSupabaseUrl] = useState<string>(
-    () => envSupabaseUrl || localStorage.getItem(STORAGE_KEYS.SB_URL) || ''
-  );
-  const [supabaseKey, setSupabaseKey] = useState<string>(
-    () => envSupabaseKey || localStorage.getItem(STORAGE_KEYS.SB_KEY) || ''
-  );
+  const [supabaseUrl, setSupabaseUrl] = useState<string>(() => envSupabaseUrl || savedSbUrl);
+  const [supabaseKey, setSupabaseKey] = useState<string>(() => envSupabaseKey || savedSbKey);
   const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudBooting, setCloudBooting] = useState<boolean>(
+    () => hasBootCloudCreds && !hasLocalProdsOnBoot
+  );
   const [cloudError, setCloudError] = useState('');
   const sbClientRef = useRef<SupabaseClient | null>(null);
 
@@ -265,7 +281,11 @@ export default function App() {
   }, [settings]);
 
   useEffect(() => saveJson(STORAGE_KEYS.CATEGORIES, categories), [categories]);
-  useEffect(() => saveJson(STORAGE_KEYS.PRODUCTS, products), [products]);
+  useEffect(() => {
+    if (!cloudBooting) {
+      saveJson(STORAGE_KEYS.PRODUCTS, products);
+    }
+  }, [products, cloudBooting]);
   useEffect(() => saveJson(STORAGE_KEYS.ORDERS, orders), [orders]);
   useEffect(() => saveJson(STORAGE_KEYS.COUPONS, coupons), [coupons]);
   useEffect(() => saveJson(STORAGE_KEYS.LIFECYCLE_CONFIG, lifecycleConfig), [lifecycleConfig]);
@@ -445,7 +465,10 @@ export default function App() {
               ...INITIAL_SETTINGS,
               ...p.settings,
             });
-            setSettings((prev) => ({ ...prev, ...migratedCloudSettings }));
+            setSettings((prev) => {
+              const merged = { ...prev, ...migratedCloudSettings };
+              return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged;
+            });
             if (changed) {
               void client
                 .from('zivora_store_state')
@@ -455,7 +478,12 @@ export default function App() {
                 });
             }
           }
-          if (p.lifecycleConfig) setLifecycleConfig((prev) => ({ ...prev, ...p.lifecycleConfig }));
+          if (p.lifecycleConfig) {
+            setLifecycleConfig((prev) => {
+              const merged = { ...prev, ...p.lifecycleConfig };
+              return JSON.stringify(prev) === JSON.stringify(merged) ? prev : merged;
+            });
+          }
           if (p.tickets) setTickets(p.tickets);
           if (p.visitedCustomers) setVisitedCustomers(p.visitedCustomers);
           if (p.orderTrackingMap) {
@@ -474,13 +502,20 @@ export default function App() {
             });
           }
         }
-        if (prodRows && prodRows.length > 0) {
-          setProducts(prodRows as Product[]);
+        const hasCloudStoreRow = Boolean(stateRow?.payload);
+        if (Array.isArray(prodRows)) {
+          if (prodRows.length > 0 || hasCloudStoreRow) {
+            setProducts(prodRows as Product[]);
+          } else if (!hadLocalProductsOnBootRef.current) {
+            setProducts((prev) => (prev.length ? prev : INITIAL_PRODUCTS));
+          }
         }
-        if (ordRows && ordRows.length > 0) {
-          setOrders(mergeTrackingIntoOrders(ordRows as OrderRecord[], latestTrackingMap));
-        } else if (Object.keys(latestTrackingMap).length > 0) {
-          setOrders((prev) => mergeTrackingIntoOrders(prev, latestTrackingMap));
+        if (Array.isArray(ordRows)) {
+          if (ordRows.length > 0 || hasCloudStoreRow) {
+            setOrders(mergeTrackingIntoOrders(ordRows as OrderRecord[], latestTrackingMap));
+          } else if (Object.keys(latestTrackingMap).length > 0) {
+            setOrders((prev) => mergeTrackingIntoOrders(prev, latestTrackingMap));
+          }
         }
         setCloudError('');
         if (!silent) {
@@ -488,6 +523,9 @@ export default function App() {
         }
       } catch (err) {
         const msg = extractSupabaseError(err);
+        if (!hadLocalProductsOnBootRef.current) {
+          setProducts((prev) => (prev.length ? prev : INITIAL_PRODUCTS));
+        }
         if (!silent) {
           setCloudError(msg);
           showToast(`Cloud sync failed: ${msg}`, 'error');
@@ -503,6 +541,7 @@ export default function App() {
       const cleanKey = key.trim();
       if (!cleanUrl || !cleanKey) {
         const msg = 'Enter both Supabase Project URL & Anon Public Key';
+        setCloudBooting(false);
         if (!silent) {
           setCloudError(msg);
           showToast(msg, 'error');
@@ -516,6 +555,7 @@ export default function App() {
         }
       } catch {
         const msg = 'Invalid Project URL. Example: https://your-project-id.supabase.co';
+        setCloudBooting(false);
         if (!silent) {
           setCloudError(msg);
           showToast(msg, 'error');
@@ -541,9 +581,14 @@ export default function App() {
         setCloudConnected(false);
         sbClientRef.current = null;
         setCloudError(msg);
+        if (!hadLocalProductsOnBootRef.current) {
+          setProducts((prev) => (prev.length ? prev : INITIAL_PRODUCTS));
+        }
         if (!silent) {
           showToast(`Supabase Error: ${msg}`, 'error');
         }
+      } finally {
+        setCloudBooting(false);
       }
     },
     [pullFromCloudWithClient, showToast]
@@ -1334,6 +1379,7 @@ export default function App() {
 
   const handleDeleteProduct = async (productId: string) => {
     setProducts((prev) => prev.filter((p) => p.id !== productId));
+    setSelectedProduct((prev) => (prev?.id === productId ? null : prev));
     showToast('Product deleted', 'info');
     if (sbClientRef.current) {
       try {
@@ -1342,6 +1388,8 @@ export default function App() {
           .delete()
           .eq('id', productId);
         if (error) throw error;
+        // Ensure store_state row exists so empty product arrays sync cleanly across all devices
+        void syncStoreStateToCloud();
       } catch (err) {
         const msg = extractSupabaseError(err);
         setCloudError(msg);
@@ -2082,23 +2130,49 @@ export default function App() {
             </select>
           </div>
 
-          {filteredProducts.length === 0 ? (
+          {cloudBooting && filteredProducts.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden animate-pulse"
+                >
+                  <div className="aspect-[4/3] bg-slate-100" />
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="h-2.5 w-16 rounded bg-slate-100" />
+                    <div className="h-3.5 w-4/5 rounded bg-slate-200" />
+                    <div className="h-4 w-20 rounded bg-slate-200" />
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div className="h-8 rounded-xl bg-slate-100" />
+                      <div className="h-8 rounded-xl bg-slate-100" />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : filteredProducts.length === 0 ? (
             <div className="py-16 text-center bg-white rounded-3xl border border-slate-200">
               <Package className="w-10 h-10 mx-auto text-slate-300 mb-3" />
-              <h3 className="text-base font-bold text-slate-700">{t.noProductsTitle}</h3>
-              <p className="text-xs text-slate-500 mt-1">{t.noProductsHint}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveCategory('ALL');
-                  setActiveSubcategory('ALL');
-                  setPriceFilter('ALL');
-                  setSearchQuery('');
-                }}
-                className="mt-4 px-4 py-2 rounded-xl bg-brand text-white text-xs font-bold"
-              >
-                {t.showAllProducts}
-              </button>
+              <h3 className="text-base font-bold text-slate-700">
+                {products.length === 0 ? t.catalogUpdatingTitle : t.noProductsTitle}
+              </h3>
+              <p className="text-xs text-slate-500 mt-1">
+                {products.length === 0 ? t.catalogUpdatingHint : t.noProductsHint}
+              </p>
+              {products.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory('ALL');
+                    setActiveSubcategory('ALL');
+                    setPriceFilter('ALL');
+                    setSearchQuery('');
+                  }}
+                  className="mt-4 px-4 py-2 rounded-xl bg-brand text-white text-xs font-bold"
+                >
+                  {t.showAllProducts}
+                </button>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">

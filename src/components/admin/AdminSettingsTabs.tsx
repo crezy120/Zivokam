@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Trash2 } from 'lucide-react';
 import {
   CouponCode,
@@ -149,12 +149,20 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
   onSaveSettings,
 }) => {
   const [draft, setDraft] = useState<StoreSettings>(settings);
+  const [isDirty, setIsDirty] = useState(false);
+  const lastSettingsJsonRef = useRef<string>(JSON.stringify(settings));
 
   useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
+    const nextJson = JSON.stringify(settings);
+    if (nextJson === lastSettingsJsonRef.current) return;
+    lastSettingsJsonRef.current = nextJson;
+    if (!isDirty) {
+      setDraft(settings);
+    }
+  }, [settings, isDirty]);
 
   const setField = <K extends keyof StoreSettings>(key: K, val: StoreSettings[K]) => {
+    setIsDirty(true);
     setDraft((prev) => ({ ...prev, [key]: val }));
   };
 
@@ -169,13 +177,31 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             Edit store name, logo, colors, banner, UPI QR, COD limit, policies, budget zones, and footer fields live.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onSaveSettings(draft)}
-          className="px-5 py-2.5 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold shadow-sm"
-        >
-          Save All Store Settings
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isDirty && (
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(settings);
+                setIsDirty(false);
+              }}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+            >
+              Discard Edits
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              lastSettingsJsonRef.current = JSON.stringify(draft);
+              setIsDirty(false);
+              onSaveSettings(draft);
+            }}
+            className="px-5 py-2.5 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold shadow-sm"
+          >
+            {isDirty ? 'Save All Store Settings *' : 'Save All Store Settings'}
+          </button>
+        </div>
       </div>
 
       {/* Branding, Theme & Header */}
@@ -751,16 +777,17 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
 }) => {
   const [url, setUrl] = useState(supabaseUrl);
   const [key, setKey] = useState(supabaseKey);
+  const [credsDirty, setCredsDirty] = useState(false);
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setUrl(supabaseUrl);
-  }, [supabaseUrl]);
+    if (!credsDirty) setUrl(supabaseUrl);
+  }, [supabaseUrl, credsDirty]);
 
   useEffect(() => {
-    setKey(supabaseKey);
-  }, [supabaseKey]);
+    if (!credsDirty) setKey(supabaseKey);
+  }, [supabaseKey, credsDirty]);
 
   const handleCopySql = async () => {
     try {
@@ -797,7 +824,10 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
           <input
             type="url"
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              setCredsDirty(true);
+              setUrl(e.target.value);
+            }}
             placeholder="https://xyzcompany.supabase.co"
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl font-mono outline-none focus:border-brand"
           />
@@ -816,7 +846,10 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
           <input
             type={showKey ? 'text' : 'password'}
             value={key}
-            onChange={(e) => setKey(e.target.value)}
+            onChange={(e) => {
+              setCredsDirty(true);
+              setKey(e.target.value);
+            }}
             placeholder="eyJhbGciOiJIUzI1NiIsInR5..."
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl font-mono outline-none focus:border-brand"
           />
@@ -836,6 +869,7 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
           disabled={busy}
           onClick={async () => {
             setBusy(true);
+            setCredsDirty(false);
             await onConnect(url.trim().replace(/\/+$/, ''), key.trim());
             setBusy(false);
           }}

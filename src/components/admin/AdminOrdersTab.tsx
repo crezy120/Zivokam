@@ -38,13 +38,15 @@ const OrderDispatchControls: React.FC<{
   const [courier, setCourier] = useState(order.courier_name || '');
   const [trackingId, setTrackingId] = useState(order.tracking_id || '');
   const [trackingUrl, setTrackingUrl] = useState(order.tracking_url || '');
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
+    if (dirty) return;
     setStatusVal(order.status);
     setCourier(order.courier_name || '');
     setTrackingId(order.tracking_id || '');
     setTrackingUrl(order.tracking_url || '');
-  }, [order.status, order.courier_name, order.tracking_id, order.tracking_url]);
+  }, [order.status, order.courier_name, order.tracking_id, order.tracking_url, dirty]);
 
   return (
     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
@@ -71,7 +73,10 @@ const OrderDispatchControls: React.FC<{
             const next = e.target.value as OrderStatus;
             setStatusVal(next);
             if (next === 'Cancelled') {
+              setDirty(false);
               onChangeOrderStatus(order.id, 'Cancelled');
+            } else {
+              setDirty(true);
             }
           }}
           className="px-3 py-2 rounded-xl border border-slate-300 font-bold bg-white text-slate-800 outline-none focus:border-brand"
@@ -94,7 +99,10 @@ const OrderDispatchControls: React.FC<{
         <input
           type="text"
           value={courier}
-          onChange={(e) => setCourier(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setCourier(e.target.value);
+          }}
           placeholder="Courier (e.g. Shiprocket, Delhivery)"
           className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 outline-none focus:border-brand"
         />
@@ -102,7 +110,10 @@ const OrderDispatchControls: React.FC<{
         <input
           type="text"
           value={trackingId}
-          onChange={(e) => setTrackingId(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setTrackingId(e.target.value);
+          }}
           placeholder="Tracking / AWB / Delivery ID"
           className="px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 font-mono outline-none focus:border-brand"
         />
@@ -114,7 +125,10 @@ const OrderDispatchControls: React.FC<{
           <button
             key={preset}
             type="button"
-            onClick={() => setCourier(preset)}
+            onClick={() => {
+              setDirty(true);
+              setCourier(preset);
+            }}
             className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition ${
               courier.trim().toLowerCase() === preset.toLowerCase()
                 ? 'bg-slate-900 text-white border-slate-900'
@@ -130,13 +144,17 @@ const OrderDispatchControls: React.FC<{
         <input
           type="url"
           value={trackingUrl}
-          onChange={(e) => setTrackingUrl(e.target.value)}
+          onChange={(e) => {
+            setDirty(true);
+            setTrackingUrl(e.target.value);
+          }}
           placeholder="Custom Tracking Link (Optional — auto-links major couriers)"
           className="flex-1 min-w-[220px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-800 outline-none focus:border-brand"
         />
         <button
           type="button"
           onClick={() => {
+            setDirty(false);
             if (statusVal === 'Cancelled') {
               onChangeOrderStatus(order.id, 'Cancelled');
               return;
@@ -203,8 +221,10 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   );
   const [returnDays, setReturnDays] = useState(lifecycleConfig.returnWindowDays);
   const [returnPolicyText, setReturnPolicyText] = useState(lifecycleConfig.returnPolicyText);
+  const [lifecycleDirty, setLifecycleDirty] = useState(false);
 
   React.useEffect(() => {
+    if (lifecycleDirty) return;
     setCancelCutoff(
       lifecycleConfig.allowCancelUpToStage === 'Pending'
         ? 'Confirmed'
@@ -212,7 +232,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
     );
     setReturnDays(lifecycleConfig.returnWindowDays);
     setReturnPolicyText(lifecycleConfig.returnPolicyText);
-  }, [lifecycleConfig]);
+  }, [lifecycleConfig, lifecycleDirty]);
 
   const filteredOrders = orders.filter((o) => {
     const d = new Date(o.created_at).toISOString().split('T')[0];
@@ -288,7 +308,10 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             </label>
             <select
               value={cancelCutoff}
-              onChange={(e) => setCancelCutoff(e.target.value as CancelCutoffStage)}
+              onChange={(e) => {
+                setLifecycleDirty(true);
+                setCancelCutoff(e.target.value as CancelCutoffStage);
+              }}
               className="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-800 text-xs"
             >
               <option value="None">Cancel Disabled Always</option>
@@ -307,7 +330,10 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
               min={0}
               max={90}
               value={returnDays}
-              onChange={(e) => setReturnDays(Math.max(0, Number(e.target.value) || 0))}
+              onChange={(e) => {
+                setLifecycleDirty(true);
+                setReturnDays(Math.max(0, Number(e.target.value) || 0));
+              }}
               className="w-24 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-800 text-xs tabular-nums"
             />
           </div>
@@ -319,7 +345,10 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
             <input
               type="text"
               value={returnPolicyText}
-              onChange={(e) => setReturnPolicyText(e.target.value)}
+              onChange={(e) => {
+                setLifecycleDirty(true);
+                setReturnPolicyText(e.target.value);
+              }}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-slate-800 text-xs"
             />
           </div>
@@ -328,13 +357,14 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              setLifecycleDirty(false);
               onSaveLifecycleConfig({
                 allowCancelUpToStage: cancelCutoff,
                 returnWindowDays: returnDays,
                 returnPolicyText: returnPolicyText.trim(),
-              })
-            }
+              });
+            }}
             className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
           >
             Save Policy &amp; Rules
