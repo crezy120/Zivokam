@@ -67,8 +67,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const freeAbove = Math.max(0, Number(settings.freeDeliveryAbove ?? 0));
   const shipping = subtotal > 0 ? (freeAbove > 0 && subtotal >= freeAbove ? 0 : baseShipping) : 0;
 
+  const activeCoupons = coupons.filter((c) => c.active !== false);
+  const bestUpiCoupon = activeCoupons.find(
+    (c) => c.paymentScope === 'UPI' && subtotal >= Number(c.minOrder || 0)
+  ) || activeCoupons.find((c) => c.paymentScope === 'UPI');
+
   let discount = 0;
-  if (appliedCoupon && appliedCoupon.active !== false && subtotal >= Number(appliedCoupon.minOrder || 0)) {
+  if (
+    appliedCoupon &&
+    appliedCoupon.active !== false &&
+    subtotal >= Number(appliedCoupon.minOrder || 0) &&
+    !(appliedCoupon.paymentScope === 'UPI' && paymentMode !== 'UPI')
+  ) {
     discount = Number(appliedCoupon.discount || 0);
   }
   const total = Math.max(0, subtotal + shipping - discount);
@@ -84,6 +94,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   }, [codEligible, paymentMode]);
 
   useEffect(() => {
+    if (paymentMode === 'COD' && appliedCoupon?.paymentScope === 'UPI') {
+      setCouponMsg({
+        text: t.codPausedUpiCoupon(appliedCoupon.code, appliedCoupon.discount),
+        ok: false,
+      });
+      onApplyCoupon(null);
+    }
+  }, [paymentMode, appliedCoupon, onApplyCoupon, t]);
+
+  useEffect(() => {
     if (user && (!address.contactName || !address.contactPhone)) {
       onUpdateAddress({
         ...address,
@@ -95,9 +115,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   if (!open) return null;
 
-  const handleApplyCouponClick = () => {
-    const code = couponInput.trim().toUpperCase();
-    const match = coupons.find((c) => c.code.toUpperCase() === code && c.active !== false);
+  const applyCouponCandidate = (match: CouponCode | undefined, forceSwitchUpi = false) => {
     if (!match) {
       onApplyCoupon(null);
       setCouponMsg({ text: t.invalidCoupon, ok: false });
@@ -108,8 +126,23 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       setCouponMsg({ text: t.minOrderCoupon(match.minOrder, match.code), ok: false });
       return;
     }
+    if (match.paymentScope === 'UPI' && paymentMode !== 'UPI') {
+      if (forceSwitchUpi) {
+        setPaymentMode('UPI');
+      } else {
+        onApplyCoupon(null);
+        setCouponMsg({ text: t.upiOnlyCouponErr(match.code), ok: false });
+        return;
+      }
+    }
     onApplyCoupon(match);
     setCouponMsg({ text: t.appliedCouponMsg(match.code, match.discount), ok: true });
+  };
+
+  const handleApplyCouponClick = () => {
+    const code = couponInput.trim().toUpperCase();
+    const match = activeCoupons.find((c) => c.code.toUpperCase() === code);
+    applyCouponCandidate(match, false);
   };
 
   const handleSubmitOrder = async () => {
@@ -367,7 +400,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 </div>
 
                 {/* Coupon Code */}
-                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2.5">
                   <label className="text-xs font-bold text-slate-700 block">
                     {t.applyCouponCode}
                   </label>
@@ -387,6 +420,33 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       {t.applyBtn}
                     </button>
                   </div>
+                  {activeCoupons.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {activeCoupons.map((c) => {
+                        const isApplied = appliedCoupon?.code.toUpperCase() === c.code.toUpperCase();
+                        return (
+                          <button
+                            key={c.code}
+                            type="button"
+                            onClick={() => {
+                              setCouponInput(c.code);
+                              applyCouponCandidate(c, true);
+                            }}
+                            className={`text-left px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
+                              isApplied
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                : 'bg-white border-slate-200 text-slate-700 hover:border-brand'
+                            }`}
+                          >
+                            <span className="font-mono">{c.code}</span> · ₹{c.discount} OFF
+                            {c.paymentScope === 'UPI' && (
+                              <span className="ml-1 text-amber-700">({t.upiOnlyCouponTag})</span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                   {couponMsg && (
                     <p
                       className={`text-[11px] font-semibold ${
@@ -459,6 +519,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 mt-0.5">{t.upiQrHint}</p>
+                      {bestUpiCoupon && (
+                        <p className="text-[11px] font-bold text-emerald-700 mt-1">
+                          {t.upiCouponHint(bestUpiCoupon.code, bestUpiCoupon.discount)}
+                        </p>
+                      )}
                     </div>
                   </label>
 

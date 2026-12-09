@@ -31,6 +31,7 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
   const [code, setCode] = useState('');
   const [discount, setDiscount] = useState('');
   const [minOrder, setMinOrder] = useState('99');
+  const [paymentScope, setPaymentScope] = useState<'ALL' | 'UPI'>('ALL');
 
   const handleAdd = () => {
     const cleanCode = code.trim().toUpperCase();
@@ -44,27 +45,36 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
       onToast('Coupon code already exists', 'error');
       return;
     }
-    onAddCoupon({ code: cleanCode, discount: discVal, minOrder: minVal, active: true });
+    onAddCoupon({
+      code: cleanCode,
+      discount: discVal,
+      minOrder: minVal,
+      active: true,
+      paymentScope,
+    });
     setCode('');
     setDiscount('');
     setMinOrder('99');
+    setPaymentScope('ALL');
   };
 
   return (
     <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-5">
       <div>
         <h2 className="text-lg font-extrabold text-slate-900">Manage Discount Coupon Codes</h2>
-        <p className="text-xs text-slate-500">Create wholesale promo codes with minimum order values</p>
+        <p className="text-xs text-slate-500">
+          Create promo codes for all payments or exclusive Online UPI discounts (automatically blocked on COD)
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
         <div>
           <label className="text-xs font-bold text-slate-700 block mb-1">Coupon Code *</label>
           <input
             type="text"
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="e.g. ZIVOKAM20"
+            placeholder="e.g. UPI20"
             className="w-full px-3.5 py-2.5 text-sm font-bold uppercase border border-slate-300 rounded-xl outline-none focus:border-brand"
           />
         </div>
@@ -87,6 +97,17 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
             className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
           />
         </div>
+        <div>
+          <label className="text-xs font-bold text-slate-700 block mb-1">Valid On Payment</label>
+          <select
+            value={paymentScope}
+            onChange={(e) => setPaymentScope(e.target.value as 'ALL' | 'UPI')}
+            className="w-full px-3 py-2.5 text-sm font-semibold border border-slate-300 rounded-xl bg-white outline-none focus:border-brand"
+          >
+            <option value="ALL">All (UPI + COD)</option>
+            <option value="UPI">Online UPI Only</option>
+          </select>
+        </div>
         <button
           type="button"
           onClick={handleAdd}
@@ -97,40 +118,54 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {coupons.map((c) => (
-          <div
-            key={c.code}
-            className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
-          >
-            <div>
-              <p className="font-mono font-extrabold text-sm text-slate-900">{c.code}</p>
-              <p className="text-xs text-slate-600 tabular-nums mt-0.5">
-                ₹{c.discount} OFF on Min ₹{c.minOrder}
-              </p>
+        {coupons.map((c) => {
+          const isUpiOnly = c.paymentScope === 'UPI';
+          return (
+            <div
+              key={c.code}
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
+            >
+              <div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <p className="font-mono font-extrabold text-sm text-slate-900">{c.code}</p>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      isUpiOnly
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {isUpiOnly ? 'Online UPI Only' : 'UPI + COD'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 tabular-nums mt-0.5">
+                  ₹{c.discount} OFF on Min ₹{c.minOrder}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleCoupon(c.code)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                    c.active
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {c.active ? 'Active' : 'Paused'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDeleteCoupon(c.code)}
+                  aria-label={`Delete coupon ${c.code}`}
+                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => onToggleCoupon(c.code)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                  c.active
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-slate-200 text-slate-600'
-                }`}
-              >
-                {c.active ? 'Active' : 'Paused'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onDeleteCoupon(c.code)}
-                aria-label={`Delete coupon ${c.code}`}
-                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );
@@ -166,6 +201,12 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
     setDraft((prev) => ({ ...prev, [key]: val }));
   };
 
+  const handleSaveSettings = () => {
+    lastSettingsJsonRef.current = JSON.stringify(draft);
+    setIsDirty(false);
+    onSaveSettings(draft);
+  };
+
   return (
     <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
@@ -192,11 +233,7 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
           )}
           <button
             type="button"
-            onClick={() => {
-              lastSettingsJsonRef.current = JSON.stringify(draft);
-              setIsDirty(false);
-              onSaveSettings(draft);
-            }}
+            onClick={handleSaveSettings}
             className="px-5 py-2.5 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold shadow-sm"
           >
             {isDirty ? 'Save All Store Settings *' : 'Save All Store Settings'}
@@ -317,6 +354,48 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
               value={draft.heroImg}
               onChange={(e) => setField('heroImg', e.target.value)}
               placeholder="Optional banner photo URL"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-1">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Trust Badge 1 (Delivery)</label>
+            <input
+              type="text"
+              value={draft.trust2}
+              onChange={(e) => setField('trust2', e.target.value)}
+              placeholder="Pan-India Fast Delivery"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Trust Badge 2 (COD)</label>
+            <input
+              type="text"
+              value={draft.trust3}
+              onChange={(e) => setField('trust3', e.target.value)}
+              placeholder="COD Above ₹299"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Trust Badge 3 (Lowest Price)</label>
+            <input
+              type="text"
+              value={draft.trust4 ?? 'Lowest Price'}
+              onChange={(e) => setField('trust4', e.target.value)}
+              placeholder="Lowest Price"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">Trust Badge 4 (Easy Return)</label>
+            <input
+              type="text"
+              value={draft.trust5 ?? '7 Days Easy Return'}
+              onChange={(e) => setField('trust5', e.target.value)}
+              placeholder="7 Days Easy Return"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl"
             />
           </div>
@@ -481,13 +560,25 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             />
           </div>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div>
-            <label className="font-bold text-slate-700 block mb-1">Support Phone</label>
+            <label className="font-bold text-slate-700 block mb-1">Support Call Phone</label>
             <input
               type="text"
               value={draft.phone}
               onChange={(e) => setField('phone', e.target.value)}
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">
+              WhatsApp Number (Optional)
+            </label>
+            <input
+              type="text"
+              value={draft.whatsappNumber || ''}
+              onChange={(e) => setField('whatsappNumber', e.target.value)}
+              placeholder="Uses Support Phone if blank"
               className="w-full px-3 py-2 border border-slate-300 rounded-xl"
             />
           </div>
@@ -546,13 +637,43 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
         </div>
       </div>
 
+      {/* Facebook & Instagram Ads Tracking (Meta Pixel) */}
+      <div className="space-y-3 border-t border-slate-100 pt-4 text-xs">
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand">
+          6. Facebook &amp; Instagram Ads Tracking (Meta Pixel)
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">
+              Meta Pixel ID (Optional)
+            </label>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={draft.metaPixelId || ''}
+              onChange={(e) => setField('metaPixelId', e.target.value.replace(/\D/g, ''))}
+              placeholder="e.g. 1234567890123456"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl font-mono"
+            />
+          </div>
+          <div className="rounded-xl bg-slate-50 border border-slate-200 p-3 text-[11px] text-slate-600 leading-relaxed">
+            Paste your Meta Pixel ID from <span className="font-semibold">Facebook Events Manager</span> and save. The storefront automatically sends{' '}
+            <span className="font-semibold text-slate-800">PageView</span>,{' '}
+            <span className="font-semibold text-slate-800">ViewContent</span>,{' '}
+            <span className="font-semibold text-slate-800">AddToCart</span>,{' '}
+            <span className="font-semibold text-slate-800">InitiateCheckout</span>, and{' '}
+            <span className="font-semibold text-slate-800">Purchase</span> events to optimize your Instagram &amp; Facebook Sales Ads.
+          </div>
+        </div>
+      </div>
+
       <div className="pt-2">
         <button
           type="button"
-          onClick={() => onSaveSettings(draft)}
+          onClick={handleSaveSettings}
           className="px-6 py-2.5 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold"
         >
-          Save All Store Settings
+          {isDirty ? 'Save All Store Settings *' : 'Save All Store Settings'}
         </button>
       </div>
     </div>

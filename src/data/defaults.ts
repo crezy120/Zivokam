@@ -142,6 +142,8 @@ export const INITIAL_SETTINGS: StoreSettings = {
   trust1: 'Starts at ₹9 Only',
   trust2: 'Pan-India Fast Delivery',
   trust3: 'COD Above ₹299',
+  trust4: 'Lowest Price',
+  trust5: '7 Days Easy Return',
   upiId: 'zivokam.wholesale@upi',
   upiName: 'ZIVOKAM',
   codMinAmount: 299,
@@ -158,11 +160,13 @@ export const INITIAL_SETTINGS: StoreSettings = {
   shippingPolicy:
     'Orders are dispatched within 24–48 working hours and typically delivered in 3–6 working days across India.',
   phone: '+91 98765 43210',
+  whatsappNumber: '',
   email: 'support@zivokam.in',
   address: 'Gala No. 14, Industrial Estate, Vasai East, Palghar, Maharashtra - 401208',
   copyright: '© 2026 Zivokam Retail & Wholesale Pvt. Ltd. All Rights Reserved.',
   footerAbout: "India's trusted budget utility, fashion & lifestyle wholesale platform.",
   footerCategories: '',
+  metaPixelId: '',
 };
 
 export const INITIAL_COUPONS: CouponCode[] = [

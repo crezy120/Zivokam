@@ -7,8 +7,12 @@ import {
   ClipboardList,
   Flame,
   Globe,
+  Headphones,
   Info,
+  MessageCircle,
   Package,
+  Phone,
+  RotateCcw,
   Search,
   Share2,
   ShieldCheck,
@@ -16,6 +20,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Tag,
   Truck,
   User,
 } from 'lucide-react';
@@ -71,6 +76,8 @@ import { PolicyModal } from './components/PolicyModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerModal } from './components/CustomerModal';
 import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
+import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
+import { initMetaPixel, trackMetaEvent } from './utils/metaPixel';
 
 type PriceFilterKey = 'ALL' | 'T1' | 'T2' | 'T3' | 'T4' | 'WHOLESALE';
 type SortOption = 'featured' | 'low-high' | 'high-low';
@@ -249,6 +256,7 @@ export default function App() {
   const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
 
   const [adminMode, setAdminMode] = useState(false);
@@ -301,6 +309,38 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.DELETED_CUSTOMERS, deletedCustomers), [deletedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.ORDER_TRACKING, orderTrackingMap), [orderTrackingMap]);
   useEffect(() => saveLang(lang), [lang]);
+
+  /* =========================
+   * META PIXEL TRACKING
+   * ========================= */
+  useEffect(() => {
+    initMetaPixel(settings.metaPixelId);
+  }, [settings.metaPixelId]);
+
+  useEffect(() => {
+    if (!selectedProduct) return;
+    trackMetaEvent('ViewContent', {
+      content_ids: [selectedProduct.id],
+      content_name: selectedProduct.title,
+      content_category: selectedProduct.main_category,
+      content_type: 'product',
+      value: Number(selectedProduct.price || 0),
+      currency: 'INR',
+    });
+  }, [selectedProduct]);
+
+  const prevCartOpenRef = useRef(false);
+  useEffect(() => {
+    if (cartOpen && !prevCartOpenRef.current && cart.length > 0) {
+      trackMetaEvent('InitiateCheckout', {
+        content_ids: cart.map((c) => c.id),
+        num_items: cart.reduce((sum, c) => sum + c.qty, 0),
+        value: cart.reduce((sum, c) => sum + c.price * c.qty, 0),
+        currency: 'INR',
+      });
+    }
+    prevCartOpenRef.current = cartOpen;
+  }, [cartOpen, cart]);
 
   /* =========================
    * HYDRATE RETURN PROOF MEDIA FROM INDEXEDDB
@@ -769,6 +809,15 @@ export default function App() {
       ];
     });
 
+    trackMetaEvent('AddToCart', {
+      content_ids: [prod.id],
+      content_name: prod.title,
+      content_category: prod.main_category,
+      content_type: 'product',
+      value: Number(prod.price || 0) * Math.max(1, qty),
+      currency: 'INR',
+    });
+
     if (goToCart) {
       setCartOpen(true);
     } else {
@@ -847,6 +896,13 @@ export default function App() {
     setAppliedCoupon(null);
     setCartOpen(false);
     setCustomerModalOpen(true);
+    trackMetaEvent('Purchase', {
+      content_ids: newOrder.items.map((c) => c.id),
+      content_type: 'product',
+      num_items: newOrder.items.reduce((sum, c) => sum + c.qty, 0),
+      value: Number(newOrder.total || 0),
+      currency: 'INR',
+    });
     showToast(
       lang === 'hi' ? `ऑर्डर ${orderId} कन्फर्म हो गया!` : `Order ${orderId} confirmed!`,
       'success'
@@ -1965,14 +2021,30 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-6 pt-4 border-t border-white/10 text-xs">
-                <div className="flex items-center gap-2 text-slate-300">
-                  <Truck className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>{displaySettings.trust2}</span>
-                </div>
-                <div className="flex items-center gap-2 text-slate-300">
-                  <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" />
-                  <span>{displaySettings.trust3}</span>
-                </div>
+                {displaySettings.trust2?.trim() && (
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <Truck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>{displaySettings.trust2}</span>
+                  </div>
+                )}
+                {displaySettings.trust3?.trim() && (
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <ShieldCheck className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>{displaySettings.trust3}</span>
+                  </div>
+                )}
+                {displaySettings.trust4?.trim() && (
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <Tag className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>{displaySettings.trust4}</span>
+                  </div>
+                )}
+                {displaySettings.trust5?.trim() && (
+                  <div className="flex items-center gap-2 text-slate-300">
+                    <RotateCcw className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>{displaySettings.trust5}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2421,16 +2493,55 @@ export default function App() {
             <h4 className="font-bold text-white uppercase tracking-wider text-[11px]">
               {t.customerCareOrders}
             </h4>
-            <p className="text-slate-400">
-              {t.phone} {displaySettings.phone}
-            </p>
+            {(() => {
+              const { telHref, waHref } = buildSupportLinks(
+                displaySettings.phone,
+                displaySettings.whatsappNumber,
+                lang === 'hi'
+                  ? `नमस्ते ${displaySettings.storeName}, मुझे मदद चाहिए।`
+                  : `Hi ${displaySettings.storeName}, I need help.`
+              );
+              return (
+                <>
+                  <p className="text-slate-300 font-semibold tabular-nums">
+                    {t.phone} {displaySettings.phone}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a
+                      href={waHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span>{t.whatsappChatBtn}</span>
+                    </a>
+                    <a
+                      href={telHref}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-[11px] font-bold transition"
+                    >
+                      <Phone className="w-3.5 h-3.5 text-amber-300" />
+                      <span>{t.callNowBtn}</span>
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSupportModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-emerald-300 hover:underline font-semibold pt-0.5"
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span>{t.chooseHelpTopicBtn}</span>
+                  </button>
+                </>
+              );
+            })()}
             <p className="text-slate-400">
               {t.email} {displaySettings.email}
             </p>
             <button
               type="button"
               onClick={() => setCustomerModalOpen(true)}
-              className="text-amber-300 hover:underline font-semibold block pt-1"
+              className="text-amber-300 hover:underline font-semibold block pt-0.5"
             >
               {t.trackOrdersInvoice}
             </button>
@@ -2530,6 +2641,16 @@ export default function App() {
         settings={displaySettings}
         lang={lang}
         onClose={() => setPolicyModalOpen(false)}
+      />
+
+      <SupportChooserModal
+        open={supportModalOpen}
+        storeName={displaySettings.storeName}
+        phone={displaySettings.phone}
+        whatsappNumber={displaySettings.whatsappNumber}
+        customerName={user?.name}
+        lang={lang}
+        onClose={() => setSupportModalOpen(false)}
       />
 
       <InvoiceModal

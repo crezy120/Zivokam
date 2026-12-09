@@ -157,6 +157,7 @@ export interface CouponCode {
   discount: number;
   minOrder: number;
   active: boolean;
+  paymentScope?: 'ALL' | 'UPI';
 }
 
 export interface StoreSettings {
@@ -173,6 +174,8 @@ export interface StoreSettings {
   trust1: string;
   trust2: string;
   trust3: string;
+  trust4?: string;
+  trust5?: string;
   upiId: string;
   upiName: string;
   codMinAmount: number;
@@ -187,11 +190,13 @@ export interface StoreSettings {
   returnPolicy: string;
   shippingPolicy: string;
   phone: string;
+  whatsappNumber?: string;
   email: string;
   address: string;
   copyright: string;
   footerAbout: string;
   footerCategories: string;
+  metaPixelId?: string;
 }
 
 export interface LifecycleConfig {

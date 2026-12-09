@@ -88,6 +88,8 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
             ? 'COD on All Orders'
             : `COD Above ₹${codMin}`
           : settings.trust3,
+      trust4: settings.trust4 ?? 'Lowest Price',
+      trust5: settings.trust5 ?? '7 Days Easy Return',
     };
   }
 
@@ -129,6 +131,18 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
           ? 'सभी ऑर्डर पर COD उपलब्ध'
           : `₹${codMin} से ऊपर COD उपलब्ध`
         : settings.trust3,
+    trust4:
+      !settings.trust4 || settings.trust4 === 'Lowest Price'
+        ? settings.trust4 === ''
+          ? ''
+          : 'सबसे कम कीमत'
+        : settings.trust4,
+    trust5:
+      !settings.trust5 || settings.trust5 === '7 Days Easy Return'
+        ? settings.trust5 === ''
+          ? ''
+          : '7 दिन की आसान वापसी'
+        : settings.trust5,
     footerAbout:
       settings.footerAbout === "India's trusted budget utility, fashion & lifestyle wholesale platform."
         ? 'भारत का भरोसेमंद बजट यूटिलिटी, फैशन और लाइफस्टाइल होलसेल प्लेटफॉर्म।'
@@ -215,6 +229,21 @@ export const UI_DICT = {
     customerCareOrders: 'Customer Care & Orders',
     phone: 'Phone:',
     email: 'Email:',
+    whatsappChatBtn: 'WhatsApp',
+    callNowBtn: 'Call Now',
+    chooseHelpTopicBtn: 'Choose Help Topic (Chat / Call)',
+    supportModalTitle: 'Customer Care & Live Support',
+    supportModalSubtitle: 'Select what you need help with, then tap WhatsApp or Call.',
+    supportTopicLabel: 'What do you need help with?',
+    supportTopicOrder: 'Order Status & Tracking',
+    supportTopicPayment: 'Payment, UPI QR or COD Query',
+    supportTopicReturn: 'Return / Replacement Help',
+    supportTopicBulk: 'Wholesale / Bulk Order Inquiry',
+    supportTopicOther: 'Product Question / Other Help',
+    supportMessageLabel: 'Short Message / Order ID (Optional)',
+    supportMessagePlaceholder: 'e.g. Order #ZIV-123456 or product question...',
+    startWhatsappWithTopic: 'Chat on WhatsApp',
+    callSupportNow: 'Call Support',
     trackOrdersInvoice: 'Track Orders & Download Invoice',
     policiesSupport: 'Policies & Support',
     viewFullPolicy: 'View Full Return & Shipping Policy',
@@ -277,6 +306,13 @@ export const UI_DICT = {
     invalidCoupon: 'Invalid or inactive coupon code.',
     minOrderCoupon: (min: number, code: string) => `Minimum order ₹${min} required for ${code}.`,
     appliedCouponMsg: (code: string, disc: number) => `Applied ${code}: ₹${disc} off!`,
+    upiOnlyCouponErr: (code: string) =>
+      `${code} is valid only on Online UPI payments. Select UPI QR mode to apply it.`,
+    upiOnlyCouponTag: 'Online UPI Only',
+    upiCouponHint: (code: string, disc: number) =>
+      `Pay online via UPI & save ₹${disc} extra using ${code}`,
+    codPausedUpiCoupon: (code: string, disc: number) =>
+      `${code} (₹${disc} OFF) works on Online UPI only — not valid on COD.`,
     itemsSubtotal: 'Items Subtotal',
     shippingCharge: 'Shipping Charge',
     free: 'FREE',
@@ -462,6 +498,21 @@ export const UI_DICT = {
     customerCareOrders: 'कस्टमर केयर और ऑर्डर',
     phone: 'फ़ोन:',
     email: 'ईमेल:',
+    whatsappChatBtn: 'व्हाट्सएप',
+    callNowBtn: 'कॉल करें',
+    chooseHelpTopicBtn: 'मदद का विषय चुनें (चैट / कॉल)',
+    supportModalTitle: 'कस्टमर केयर और सहायता',
+    supportModalSubtitle: 'आपको किस विषय में मदद चाहिए वह चुनें, फिर WhatsApp या Call दबाएं।',
+    supportTopicLabel: 'आपको किस बारे में मदद चाहिए?',
+    supportTopicOrder: 'ऑर्डर स्टेटस और ट्रैकिंग',
+    supportTopicPayment: 'पेमेंट, UPI QR या COD की जानकारी',
+    supportTopicReturn: 'रिटर्न / रिप्लेसमेंट सहायता',
+    supportTopicBulk: 'होलसेल / बल्क ऑर्डर पूछताछ',
+    supportTopicOther: 'प्रोडक्ट या अन्य जानकारी',
+    supportMessageLabel: 'संदेश / ऑर्डर आईडी (वैकल्पिक)',
+    supportMessagePlaceholder: 'जैसे: ऑर्डर #ZIV-123456 या प्रोडक्ट से जुड़ा सवाल...',
+    startWhatsappWithTopic: 'WhatsApp पर चैट करें',
+    callSupportNow: 'कॉल पर बात करें',
     trackOrdersInvoice: 'ऑर्डर ट्रैक करें और इनवॉइस डाउनलोड करें',
     policiesSupport: 'नीतियां और सहायता',
     viewFullPolicy: 'पूरी रिटर्न और शिपिंग नीति देखें',
@@ -525,6 +576,13 @@ export const UI_DICT = {
     minOrderCoupon: (min: number, code: string) =>
       `${code} के लिए न्यूनतम ऑर्डर ₹${min} होना चाहिए।`,
     appliedCouponMsg: (code: string, disc: number) => `${code} लागू हुआ: ₹${disc} की छूट!`,
+    upiOnlyCouponErr: (code: string) =>
+      `${code} कूपन केवल ऑनलाइन UPI पेमेंट पर लागू होता है। छूट पाने के लिए UPI QR चुनें।`,
+    upiOnlyCouponTag: 'केवल ऑनलाइन UPI',
+    upiCouponHint: (code: string, disc: number) =>
+      `UPI से ऑनलाइन पेमेंट करें और ${code} से ₹${disc} अतिरिक्त बचाएं`,
+    codPausedUpiCoupon: (code: string, disc: number) =>
+      `${code} (₹${disc} छूट) केवल ऑनलाइन UPI पर वैध है — COD पर लागू नहीं होगा।`,
     itemsSubtotal: 'प्रोडक्ट कुल मूल्य',
     shippingCharge: 'शिपिंग शुल्क',
     free: 'मुफ़्त',
