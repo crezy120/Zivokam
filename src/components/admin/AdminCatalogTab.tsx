@@ -1,7 +1,25 @@
 import React, { useState } from 'react';
 import { Category, Product } from '../../types/store';
-import { readFileAsDataUrl, resizeIconFileToDataUrl } from '../../utils/vault';
+import {
+  decodeProductSpec,
+  encodeProductSpec,
+  readFileAsDataUrl,
+  resizeIconFileToDataUrl,
+} from '../../utils/vault';
 import { CategoryIcon, SafeImage } from '../SafeImage';
+
+const DEFAULT_SPEC_LABELS = {
+  s1: 'Material / Fabric',
+  s2: 'Fit / Dimensions',
+  s3: 'Wash & Care Instructions',
+};
+
+const SPEC_HEADING_PRESETS: Array<{ name: string; s1: string; s2: string; s3: string }> = [
+  { name: 'Fashion', s1: 'Material / Fabric', s2: 'Fit / Dimensions', s3: 'Wash & Care Instructions' },
+  { name: 'Electronics', s1: 'Model / Power', s2: 'Battery / Warranty', s3: 'Box Contents' },
+  { name: 'Beauty & Care', s1: 'Key Ingredients', s2: 'Skin / Hair Type', s3: 'How to Use / Expiry' },
+  { name: 'Home & Kitchen', s1: 'Material', s2: 'Size / Capacity', s3: 'Usage & Care' },
+];
 
 const CATEGORY_EMOJI_PRESETS = [
   '🛍️',
@@ -69,8 +87,11 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [sizesStr, setSizesStr] = useState('');
   const [galleryUrl, setGalleryUrl] = useState('');
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [spec1Label, setSpec1Label] = useState(DEFAULT_SPEC_LABELS.s1);
   const [material, setMaterial] = useState('');
+  const [spec2Label, setSpec2Label] = useState(DEFAULT_SPEC_LABELS.s2);
   const [dimensions, setDimensions] = useState('');
+  const [spec3Label, setSpec3Label] = useState(DEFAULT_SPEC_LABELS.s3);
   const [care, setCare] = useState('');
   const [description, setDescription] = useState('');
   const [returnPolicy, setReturnPolicy] = useState('');
@@ -109,14 +130,20 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setStock('100');
     setSizesStr('');
     setGalleryImages([]);
+    setSpec1Label(DEFAULT_SPEC_LABELS.s1);
     setMaterial('');
+    setSpec2Label(DEFAULT_SPEC_LABELS.s2);
     setDimensions('');
+    setSpec3Label(DEFAULT_SPEC_LABELS.s3);
     setCare('');
     setDescription('');
     setReturnPolicy('');
   };
 
   const startEditProduct = (p: Product) => {
+    const s1 = decodeProductSpec(p.material, DEFAULT_SPEC_LABELS.s1);
+    const s2 = decodeProductSpec(p.dimensions, DEFAULT_SPEC_LABELS.s2);
+    const s3 = decodeProductSpec(p.care, DEFAULT_SPEC_LABELS.s3);
     setEditingId(p.id);
     setTitle(p.title);
     setMainCat(p.main_category);
@@ -126,9 +153,12 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setStock(String(p.stock));
     setSizesStr((p.sizes || []).join(', '));
     setGalleryImages(p.images || []);
-    setMaterial(p.material || '');
-    setDimensions(p.dimensions || '');
-    setCare(p.care || '');
+    setSpec1Label(s1.label);
+    setMaterial(s1.value);
+    setSpec2Label(s2.label);
+    setDimensions(s2.value);
+    setSpec3Label(s3.label);
+    setCare(s3.value);
     setDescription(p.description || '');
     setReturnPolicy(p.return_policy || '');
     window.scrollTo({ top: 240, behavior: 'smooth' });
@@ -153,9 +183,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           .map((s) => s.trim())
           .filter(Boolean),
         images: galleryImages.length ? [...galleryImages] : [],
-        material: material.trim(),
-        dimensions: dimensions.trim(),
-        care: care.trim(),
+        material: encodeProductSpec(spec1Label, material, DEFAULT_SPEC_LABELS.s1),
+        dimensions: encodeProductSpec(spec2Label, dimensions, DEFAULT_SPEC_LABELS.s2),
+        care: encodeProductSpec(spec3Label, care, DEFAULT_SPEC_LABELS.s3),
         description: description.trim(),
         return_policy: returnPolicy.trim(),
       },
@@ -608,38 +638,103 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
-            <label className="text-xs font-bold text-slate-700 block mb-1">Material / Fabric</label>
-            <input
-              type="text"
-              value={material}
-              onChange={(e) => setMaterial(e.target.value)}
-              placeholder="e.g. 100% Pure Cotton / Food-Grade PP"
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
-            />
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-extrabold text-slate-800 block">
+                Product Highlight Cards (Editable Headings + Details)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Edit any heading below for Fashion, Electronics, Beauty, or Kitchen — or tap a preset:
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {SPEC_HEADING_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setSpec1Label(preset.s1);
+                    setSpec2Label(preset.s2);
+                    setSpec3Label(preset.s3);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-brand text-[11px] font-bold text-slate-700 transition"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
           </div>
-          <div>
-            <label className="text-xs font-bold text-slate-700 block mb-1">Fit / Dimensions</label>
-            <input
-              type="text"
-              value={dimensions}
-              onChange={(e) => setDimensions(e.target.value)}
-              placeholder="e.g. Regular Fit / 24cm x 14cm"
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
-            />
-          </div>
-          <div>
-            <label className="text-xs font-bold text-slate-700 block mb-1">
-              Wash &amp; Care Instructions
-            </label>
-            <input
-              type="text"
-              value={care}
-              onChange={(e) => setCare(e.target.value)}
-              placeholder="e.g. Machine Wash Cold / Hand Wash"
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
-            />
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                1. Heading (Editable)
+              </label>
+              <input
+                type="text"
+                value={spec1Label}
+                onChange={(e) => setSpec1Label(e.target.value)}
+                placeholder="e.g. Material / Battery / Ingredients"
+                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                Details / Value
+              </label>
+              <input
+                type="text"
+                value={material}
+                onChange={(e) => setMaterial(e.target.value)}
+                placeholder="e.g. 100% Cotton / 5000mAh / Vitamin C"
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                2. Heading (Editable)
+              </label>
+              <input
+                type="text"
+                value={spec2Label}
+                onChange={(e) => setSpec2Label(e.target.value)}
+                placeholder="e.g. Fit / Warranty / Skin Type"
+                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                Details / Value
+              </label>
+              <input
+                type="text"
+                value={dimensions}
+                onChange={(e) => setDimensions(e.target.value)}
+                placeholder="e.g. Regular Fit / 1 Year / All Skin"
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+            </div>
+
+            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                3. Heading (Editable)
+              </label>
+              <input
+                type="text"
+                value={spec3Label}
+                onChange={(e) => setSpec3Label(e.target.value)}
+                placeholder="e.g. Care / Box Contents / Usage"
+                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                Details / Value
+              </label>
+              <input
+                type="text"
+                value={care}
+                onChange={(e) => setCare(e.target.value)}
+                placeholder="e.g. Machine Wash / Cable + Manual"
+                className="w-full px-3 py-2 text-xs sm:text-sm border border-slate-300 rounded-lg outline-none focus:border-brand"
+              />
+            </div>
           </div>
         </div>
 

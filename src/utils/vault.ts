@@ -453,3 +453,33 @@ export function buildCourierTrackingUrl(
     `${courierName || ''} tracking ${id}`.trim()
   )}`;
 }
+
+const SPEC_PREFIX = '__ZVSPEC__:';
+
+export function encodeProductSpec(label: string, value: string, defaultLabel: string): string {
+  const cleanVal = String(value || '').trim();
+  const cleanLbl = String(label || '').trim();
+  if (!cleanVal && !cleanLbl) return '';
+  if (!cleanLbl || cleanLbl === defaultLabel) {
+    return cleanVal;
+  }
+  return `${SPEC_PREFIX}${cleanLbl}\n${cleanVal}`;
+}
+
+export function decodeProductSpec(
+  raw: string | undefined,
+  defaultLabel: string
+): { label: string; value: string; hasCustomLabel: boolean } {
+  const str = String(raw || '');
+  if (str.startsWith(SPEC_PREFIX)) {
+    const body = str.slice(SPEC_PREFIX.length);
+    const nlIdx = body.indexOf('\n');
+    if (nlIdx >= 0) {
+      const lbl = body.slice(0, nlIdx).trim() || defaultLabel;
+      const val = body.slice(nlIdx + 1).trim();
+      return { label: lbl, value: val, hasCustomLabel: true };
+    }
+    return { label: body.trim() || defaultLabel, value: '', hasCustomLabel: true };
+  }
+  return { label: defaultLabel, value: str.trim(), hasCustomLabel: false };
+}

@@ -139,6 +139,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
     'Direct factory prices on Home & Kitchen utilities, Fashion, Beauty Care & Organizers. Single piece or bulk orders — both at wholesale rates!',
   heroCta: 'Explore Under ₹49',
   heroImg: '',
+  catalogHeading: 'All Wholesale & ₹9 Deals',
   trust1: 'Starts at ₹9 Only',
   trust2: 'Pan-India Fast Delivery',
   trust3: 'COD Above ₹299',

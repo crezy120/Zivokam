@@ -171,6 +171,7 @@ export interface StoreSettings {
   heroSubtitle: string;
   heroCta: string;
   heroImg: string;
+  catalogHeading?: string;
   trust1: string;
   trust2: string;
   trust3: string;

@@ -533,6 +533,18 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             />
           </div>
         </div>
+        <div className="pt-1 text-xs">
+          <label className="font-bold text-slate-700 block mb-1">
+            Main Catalog Section Heading (Default: All Wholesale &amp; ₹9 Deals)
+          </label>
+          <input
+            type="text"
+            value={draft.catalogHeading ?? 'All Wholesale & ₹9 Deals'}
+            onChange={(e) => setField('catalogHeading', e.target.value)}
+            placeholder="All Wholesale & ₹9 Deals"
+            className="w-full md:max-w-md px-3 py-2 border border-slate-300 rounded-xl font-semibold"
+          />
+        </div>
       </div>
 
       {/* Policies & Footer */}

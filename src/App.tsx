@@ -1509,7 +1509,7 @@ export default function App() {
       return activeSubcategory !== 'ALL' ? `${catLabel} — ${activeSubcategory}` : catLabel;
     }
     if (searchQuery.trim()) return t.resultsFor(searchQuery.trim());
-    return t.allDealsTitle;
+    return displaySettings.catalogHeading?.trim() || t.allDealsTitle;
   }, [priceFilter, activeCategory, activeSubcategory, searchQuery, displaySettings, t, lang]);
 
   const handleSecretCopyrightTap = () => {
@@ -1766,8 +1766,21 @@ export default function App() {
       {toastOverlay}
 
       {/* Top Announcement Ticker */}
-      <div className="bg-slate-900 text-amber-300 text-xs font-semibold py-2 px-4 text-center tracking-wide border-b border-slate-800">
-        {displaySettings.announcement}
+      <div className="bg-slate-900 text-amber-300 text-xs font-semibold py-2 tracking-wide border-b border-slate-800 marquee-wrap">
+        <div className="animate-marquee">
+          <div className="flex items-center gap-10 pr-10 shrink-0">
+            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
+            <span aria-hidden="true" className="text-amber-500/60">•</span>
+            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
+            <span aria-hidden="true" className="text-amber-500/60">•</span>
+          </div>
+          <div className="flex items-center gap-10 pr-10 shrink-0" aria-hidden="true">
+            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
+            <span className="text-amber-500/60">•</span>
+            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
+            <span className="text-amber-500/60">•</span>
+          </div>
+        </div>
       </div>
 
       {/* Main Sticky Header */}

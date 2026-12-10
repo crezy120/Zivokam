@@ -90,6 +90,10 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
           : settings.trust3,
       trust4: settings.trust4 ?? 'Lowest Price',
       trust5: settings.trust5 ?? '7 Days Easy Return',
+      catalogHeading:
+        !settings.catalogHeading || settings.catalogHeading === 'All Wholesale & ₹9 Deals'
+          ? 'All Wholesale & ₹9 Deals'
+          : settings.catalogHeading,
     };
   }
 
@@ -143,6 +147,10 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
           ? ''
           : '7 दिन की आसान वापसी'
         : settings.trust5,
+    catalogHeading:
+      !settings.catalogHeading || settings.catalogHeading === 'All Wholesale & ₹9 Deals'
+        ? 'सभी होलसेल और ₹9 डील्स'
+        : settings.catalogHeading,
     footerAbout:
       settings.footerAbout === "India's trusted budget utility, fashion & lifestyle wholesale platform."
         ? 'भारत का भरोसेमंद बजट यूटिलिटी, फैशन और लाइफस्टाइल होलसेल प्लेटफॉर्म।'
@@ -256,6 +264,8 @@ export const UI_DICT = {
     inStockPrefix: 'In Stock',
     availableOptions: 'Available Options:',
     productDescription: 'Product Description',
+    viewDescription: 'View Product Description',
+    hideDescription: 'Hide Description',
     defaultProdDesc: 'Quality wholesale product from ZIVOKAM.',
     material: 'Material',
     standardMaterial: 'Standard Material',
@@ -525,6 +535,8 @@ export const UI_DICT = {
     inStockPrefix: 'स्टॉक में उपलब्ध',
     availableOptions: 'उपलब्ध विकल्प:',
     productDescription: 'प्रोडक्ट विवरण',
+    viewDescription: 'प्रोडक्ट विवरण देखें',
+    hideDescription: 'विवरण छुपाएं',
     defaultProdDesc: 'ZIVOKAM का भरोसेमंद होलसेल प्रोडक्ट।',
     material: 'मटेरियल',
     standardMaterial: 'स्टैंडर्ड मटेरियल',

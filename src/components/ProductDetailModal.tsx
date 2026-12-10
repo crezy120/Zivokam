@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -14,6 +15,7 @@ import { Product, StoreSettings } from '../types/store';
 import {
   buildProductShareUrl,
   compressReviewPhotoToDataUrl,
+  decodeProductSpec,
   formatDateIN,
   shareWithFriend,
 } from '../utils/vault';
@@ -57,6 +59,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [reviewPhotos, setReviewPhotos] = useState<string[]>([]);
   const [compressingPhotos, setCompressingPhotos] = useState(false);
   const [reviewFilter, setReviewFilter] = useState<'all' | 'photos'>('all');
+  const [descExpanded, setDescExpanded] = useState(false);
   const [photoLightbox, setPhotoLightbox] = useState<{
     items: Array<{ src: string; user: string; rating: number; comment: string }>;
     index: number;
@@ -74,6 +77,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setReviewComment('');
     setReviewPhotos([]);
     setReviewFilter('all');
+    setDescExpanded(false);
     setPhotoLightbox(null);
   }, [product]);
 
@@ -244,7 +248,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         <div className="overflow-y-auto p-4 sm:p-6 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
             {/* Left Gallery & Zoom */}
-            <div className="space-y-3">
+            <div className="space-y-3 md:sticky md:top-0">
               <div
                 onMouseMove={handleDesktopZoomMove}
                 onMouseLeave={resetZoom}
@@ -346,36 +350,67 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </div>
                 )}
 
-                <div className="space-y-1">
-                  <h3 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                    <FileText className="w-3.5 h-3.5 text-brand" />
-                    <span>{t.productDescription}</span>
-                  </h3>
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                    {product.description || t.defaultProdDesc}
-                  </p>
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setDescExpanded((prev) => !prev)}
+                    aria-expanded={descExpanded}
+                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-slate-100/80 transition"
+                  >
+                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <FileText className="w-3.5 h-3.5 text-brand shrink-0" />
+                      <span>{t.productDescription}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-brand shrink-0">
+                      <span>{descExpanded ? t.hideDescription : t.viewDescription}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform duration-200 ${
+                          descExpanded ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {descExpanded && (
+                    <div className="px-3.5 pb-3 pt-2 border-t border-slate-200 bg-white">
+                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                        {product.description || t.defaultProdDesc}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs pt-1">
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="text-[11px] font-medium text-slate-500 block">{t.material}</span>
-                    <span className="font-semibold text-slate-800 mt-0.5 block">
-                      {product.material || t.standardMaterial}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="text-[11px] font-medium text-slate-500 block">{t.fitSize}</span>
-                    <span className="font-semibold text-slate-800 mt-0.5 block">
-                      {product.dimensions || t.standardPack}
-                    </span>
-                  </div>
-                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
-                    <span className="text-[11px] font-medium text-slate-500 block">{t.care}</span>
-                    <span className="font-semibold text-slate-800 mt-0.5 block">
-                      {product.care || t.gentleCare}
-                    </span>
-                  </div>
-                </div>
+                {(() => {
+                  const s1 = decodeProductSpec(product.material, t.material);
+                  const s2 = decodeProductSpec(product.dimensions, t.fitSize);
+                  const s3 = decodeProductSpec(product.care, t.care);
+                  const specs = [s1, s2, s3].filter((item) => item.value.trim().length > 0);
+                  if (specs.length === 0) return null;
+                  return (
+                    <div
+                      className={`grid grid-cols-1 ${
+                        specs.length === 2
+                          ? 'sm:grid-cols-2'
+                          : specs.length >= 3
+                          ? 'sm:grid-cols-3'
+                          : ''
+                      } gap-2 text-xs pt-1`}
+                    >
+                      {specs.map((spec, idx) => (
+                        <div
+                          key={`${spec.label}-${idx}`}
+                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 min-w-0"
+                        >
+                          <span className="text-[11px] font-medium text-slate-500 block break-words">
+                            {spec.label}
+                          </span>
+                          <span className="font-semibold text-slate-800 mt-0.5 block break-words leading-snug">
+                            {spec.value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
 
                 <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5">
                   <h3 className="text-xs font-bold text-amber-950 flex items-center gap-1.5">
