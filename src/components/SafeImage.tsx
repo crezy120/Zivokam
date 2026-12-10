@@ -7,6 +7,7 @@ interface SafeImageProps {
   className?: string;
   fallbackLabel?: string;
   onClick?: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onImageFail?: () => void;
 }
 
 export const SafeImage: React.FC<SafeImageProps> = ({
@@ -15,14 +16,32 @@ export const SafeImage: React.FC<SafeImageProps> = ({
   className = '',
   fallbackLabel,
   onClick,
+  onImageFail,
 }) => {
-  const [failed, setFailed] = useState(false);
+  const cleanSrc = String(src || '')
+    .trim()
+    .replace(/&amp;/g, '&');
+  const [attempt, setAttempt] = useState(0);
+  const [waitingRetry, setWaitingRetry] = useState(false);
 
   useEffect(() => {
-    setFailed(false);
-  }, [src]);
+    setAttempt(0);
+    setWaitingRetry(false);
+  }, [cleanSrc]);
 
-  if (!src || failed) {
+  useEffect(() => {
+    if (!waitingRetry) return;
+    const timer = window.setTimeout(() => {
+      setWaitingRetry(false);
+      setAttempt(2);
+    }, 850);
+    return () => window.clearTimeout(timer);
+  }, [waitingRetry]);
+
+  const isHttp = /^https?:\/\//i.test(cleanSrc);
+  const failed = !cleanSrc || attempt >= 3;
+
+  if (failed) {
     return (
       <div
         onClick={onClick}
@@ -38,12 +57,46 @@ export const SafeImage: React.FC<SafeImageProps> = ({
     );
   }
 
+  const referrerPolicy: React.HTMLAttributeReferrerPolicy =
+    attempt === 1 ? 'strict-origin-when-cross-origin' : 'no-referrer';
+
+  const handleImgError = () => {
+    if (!isHttp) {
+      setAttempt(3);
+      onImageFail?.();
+      return;
+    }
+    if (attempt === 0) {
+      setAttempt(1);
+      return;
+    }
+    if (attempt === 1) {
+      setWaitingRetry(true);
+      return;
+    }
+    setAttempt(3);
+    onImageFail?.();
+  };
+
+  if (waitingRetry) {
+    return (
+      <div
+        onClick={onClick}
+        className={`flex items-center justify-center bg-slate-50 text-slate-300 select-none ${className}`}
+      >
+        <Package className="w-6 h-6 opacity-40 animate-pulse" />
+      </div>
+    );
+  }
+
   return (
     <img
-      src={src}
+      key={`${cleanSrc}-${attempt}`}
+      src={cleanSrc}
       alt={alt}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      referrerPolicy={referrerPolicy}
+      loading="lazy"
+      onError={handleImgError}
       className={className}
     />
   );

@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { Category, Product } from '../../types/store';
 import {
+  compressProductPhotoToDataUrl,
   decodeProductSpec,
   encodeProductSpec,
-  readFileAsDataUrl,
+  normalizeImageList,
+  parseProductImageUrls,
   resizeIconFileToDataUrl,
 } from '../../utils/vault';
 import { CategoryIcon, SafeImage } from '../SafeImage';
@@ -54,7 +56,10 @@ interface AdminCatalogTabProps {
   onRemoveCategory: (catId: string) => void;
   onAddSubcategory: (parentName: string, subName: string) => void;
   onRemoveSubcategory: (catId: string, subName: string) => void;
-  onSaveProduct: (product: Omit<Product, 'id' | 'reviews'>, editId?: string) => void;
+  onSaveProduct: (
+    product: Omit<Product, 'id' | 'reviews'>,
+    editId?: string
+  ) => Promise<boolean> | boolean | void;
   onDeleteProduct: (productId: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -87,6 +92,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [sizesStr, setSizesStr] = useState('');
   const [galleryUrl, setGalleryUrl] = useState('');
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [brokenDraftUrls, setBrokenDraftUrls] = useState<Record<string, boolean>>({});
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [spec1Label, setSpec1Label] = useState(DEFAULT_SPEC_LABELS.s1);
   const [material, setMaterial] = useState('');
   const [spec2Label, setSpec2Label] = useState(DEFAULT_SPEC_LABELS.s2);
@@ -110,16 +118,46 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const handleAddGalleryUrl = () => {
     const clean = galleryUrl.trim();
     if (!clean) return;
-    setGalleryImages((prev) => [...prev, clean]);
+    const { urls, rejectedBlob, rejectedInvalid } = parseProductImageUrls(clean);
+    if (rejectedBlob > 0) {
+      onToast(
+        'Temporary blob: link save nahi hota. Direct https:// image link ya "Choose files" use karein.',
+        'error'
+      );
+      return;
+    }
+    if (urls.length === 0) {
+      onToast(
+        rejectedInvalid > 0
+          ? 'Valid image URL (https://...) paste karein.'
+          : 'Please paste an image URL first.',
+        'error'
+      );
+      return;
+    }
+    setGalleryImages((prev) => normalizeImageList([...prev, ...urls]));
     setGalleryUrl('');
   };
 
   const handleGalleryFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    if (!files.length) return;
-    const urls = await Promise.all(files.map((f) => readFileAsDataUrl(f)));
-    setGalleryImages((prev) => [...prev, ...urls.filter(Boolean)]);
     e.target.value = '';
+    if (!files.length) return;
+    setUploadingPhotos(true);
+    try {
+      const urls = await Promise.all(
+        files.map((f) => compressProductPhotoToDataUrl(f, 900))
+      );
+      const valid = urls.filter(Boolean);
+      if (!valid.length) {
+        onToast('Photo read nahi ho payi — dubara try karein.', 'error');
+        return;
+      }
+      setGalleryImages((prev) => normalizeImageList([...prev, ...valid]));
+      onToast(`${valid.length} photo(s) compressed & added!`, 'success');
+    } finally {
+      setUploadingPhotos(false);
+    }
   };
 
   const resetForm = () => {
@@ -129,7 +167,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setPrice('');
     setStock('100');
     setSizesStr('');
+    setGalleryUrl('');
     setGalleryImages([]);
+    setBrokenDraftUrls({});
     setSpec1Label(DEFAULT_SPEC_LABELS.s1);
     setMaterial('');
     setSpec2Label(DEFAULT_SPEC_LABELS.s2);
@@ -152,7 +192,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setPrice(String(p.price));
     setStock(String(p.stock));
     setSizesStr((p.sizes || []).join(', '));
-    setGalleryImages(p.images || []);
+    setGalleryUrl('');
+    setGalleryImages(normalizeImageList(p.images));
+    setBrokenDraftUrls({});
     setSpec1Label(s1.label);
     setMaterial(s1.value);
     setSpec2Label(s2.label);
@@ -164,34 +206,64 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     window.scrollTo({ top: 240, behavior: 'smooth' });
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (savingProduct) return;
     if (!title.trim() || !Number(mrp) || !Number(price)) {
       onToast('Please enter Product Title, MRP, and Selling Price', 'error');
       return;
     }
 
-    onSaveProduct(
-      {
-        title: title.trim(),
-        main_category: mainCat || categories[0]?.name || 'General',
-        sub_category: subCat,
-        mrp: Number(mrp),
-        price: Number(price),
-        stock: Math.max(0, Number(stock) || 0),
-        sizes: sizesStr
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-        images: galleryImages.length ? [...galleryImages] : [],
-        material: encodeProductSpec(spec1Label, material, DEFAULT_SPEC_LABELS.s1),
-        dimensions: encodeProductSpec(spec2Label, dimensions, DEFAULT_SPEC_LABELS.s2),
-        care: encodeProductSpec(spec3Label, care, DEFAULT_SPEC_LABELS.s3),
-        description: description.trim(),
-        return_policy: returnPolicy.trim(),
-      },
-      editingId || undefined
-    );
-    resetForm();
+    let finalImages = normalizeImageList(galleryImages);
+    const pendingUrl = galleryUrl.trim();
+    if (pendingUrl) {
+      const { urls, rejectedBlob, rejectedInvalid } = parseProductImageUrls(pendingUrl);
+      if (rejectedBlob > 0) {
+        onToast(
+          'Temporary blob: link save nahi hota. Direct https:// image link ya "Choose files" use karein.',
+          'error'
+        );
+        return;
+      }
+      if (urls.length === 0 && rejectedInvalid > 0) {
+        onToast('Image URL box me valid https:// image link paste karein.', 'error');
+        return;
+      }
+      if (urls.length > 0) {
+        finalImages = normalizeImageList([...finalImages, ...urls]);
+        setGalleryImages(finalImages);
+        setGalleryUrl('');
+      }
+    }
+
+    setSavingProduct(true);
+    try {
+      const ok = await onSaveProduct(
+        {
+          title: title.trim(),
+          main_category: mainCat || categories[0]?.name || 'General',
+          sub_category: subCat,
+          mrp: Number(mrp),
+          price: Number(price),
+          stock: Math.max(0, Number(stock) || 0),
+          sizes: sizesStr
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          images: finalImages,
+          material: encodeProductSpec(spec1Label, material, DEFAULT_SPEC_LABELS.s1),
+          dimensions: encodeProductSpec(spec2Label, dimensions, DEFAULT_SPEC_LABELS.s2),
+          care: encodeProductSpec(spec3Label, care, DEFAULT_SPEC_LABELS.s3),
+          description: description.trim(),
+          return_policy: returnPolicy.trim(),
+        },
+        editingId || undefined
+      );
+      if (ok !== false) {
+        resetForm();
+      }
+    } finally {
+      setSavingProduct(false);
+    }
   };
 
   const filteredProducts = prodFilter.trim()
@@ -589,6 +661,12 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               type="url"
               value={galleryUrl}
               onChange={(e) => setGalleryUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddGalleryUrl();
+                }
+              }}
               placeholder="Paste image URL (https://...)"
               className="flex-1 min-w-[200px] px-3.5 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl outline-none focus:border-brand"
             />
@@ -600,7 +678,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               + Add URL
             </button>
             <label className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold cursor-pointer">
-              Choose files
+              {uploadingPhotos ? 'Adding...' : 'Choose files'}
               <input
                 type="file"
                 accept="image/*"
@@ -610,6 +688,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               />
             </label>
           </div>
+          <p className="text-[11px] text-slate-500">
+            Tip: "Choose files" se upload ki gayi photos auto-compress hokar Cloud me safe save hoti hain. URL paste karne par direct Save Product bhi dabaa sakte hain.
+          </p>
 
           <div className="flex flex-wrap gap-2.5">
             {galleryImages.length === 0 ? (
@@ -619,10 +700,27 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
             ) : (
               galleryImages.map((src, idx) => (
                 <div
-                  key={`${src.slice(0, 30)}-${idx}`}
-                  className="relative w-16 h-16 rounded-xl border border-slate-300 overflow-hidden bg-white"
+                  key={`${src.slice(0, 40)}-${idx}`}
+                  className={`relative w-16 h-16 rounded-xl border overflow-hidden bg-white ${
+                    brokenDraftUrls[src] ? 'border-amber-500' : 'border-slate-300'
+                  }`}
                 >
-                  <SafeImage src={src} alt={`Draft ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
+                  <SafeImage
+                    src={src}
+                    alt={`Draft ${idx + 1}`}
+                    className="w-full h-full object-contain p-0.5"
+                    onImageFail={() =>
+                      setBrokenDraftUrls((prev) => ({ ...prev, [src]: true }))
+                    }
+                  />
+                  {brokenDraftUrls[src] && (
+                    <span
+                      title="Image link load nahi ho rahi — file upload ya dusra URL try karein"
+                      className="absolute inset-x-0 bottom-0 bg-amber-500/95 text-[8px] font-extrabold text-slate-950 text-center leading-tight py-0.5"
+                    >
+                      Blocked Link
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
@@ -768,15 +866,17 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         <div className="flex items-center gap-3">
           <button
             type="button"
+            disabled={savingProduct || uploadingPhotos}
             onClick={handleSave}
-            className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold"
+            className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold"
           >
-            Save Product
+            {savingProduct ? 'Saving & Syncing...' : 'Save Product'}
           </button>
           <button
             type="button"
+            disabled={savingProduct}
             onClick={resetForm}
-            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs sm:text-sm font-bold"
+            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 text-xs sm:text-sm font-bold"
           >
             Clear Form
           </button>

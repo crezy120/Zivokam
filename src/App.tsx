@@ -54,6 +54,7 @@ import {
   deleteReturnProofFromVault,
   loadAllReturnProofsFromVault,
   loadJson,
+  normalizeImageList,
   saveJson,
   saveReturnProofToVault,
   shareWithFriend,
@@ -162,6 +163,30 @@ function migrateZivokamBrand(s: StoreSettings): { next: StoreSettings; changed: 
   return { next, changed };
 }
 
+function normalizeProductRow(raw: unknown): Product {
+  const row = (raw || {}) as Record<string, unknown>;
+  return {
+    id: String(row.id || ''),
+    title: String(row.title || ''),
+    main_category: String(row.main_category || 'General'),
+    sub_category: String(row.sub_category || ''),
+    mrp: Number(row.mrp) || 0,
+    price: Number(row.price) || 0,
+    stock: Math.max(0, Number(row.stock) || 0),
+    sizes: Array.isArray(row.sizes)
+      ? row.sizes.map((s) => String(s || '').trim()).filter(Boolean)
+      : [],
+    images: normalizeImageList(row.images),
+    material: String(row.material || ''),
+    dimensions: String(row.dimensions || ''),
+    care: String(row.care || ''),
+    description: String(row.description || ''),
+    return_policy: String(row.return_policy || ''),
+    reviews: Array.isArray(row.reviews) ? (row.reviews as Product['reviews']) : [],
+    ...(row.created_at ? { created_at: String(row.created_at) } : {}),
+  };
+}
+
 export default function App() {
   /* =========================
    * BOOT CLOUD & CACHE CHECK
@@ -240,6 +265,10 @@ export default function App() {
   );
   const [cloudError, setCloudError] = useState('');
   const sbClientRef = useRef<SupabaseClient | null>(null);
+  const cloudPullEpochRef = useRef(0);
+  const pendingSavedProductsRef = useRef<
+    Map<string, { product: Product; expiresAt: number }>
+  >(new Map());
 
   /* =========================
    * UI / FILTER / MODAL STATE
@@ -471,6 +500,7 @@ export default function App() {
 
   const pullFromCloudWithClient = useCallback(
     async (client: SupabaseClient, silent = false) => {
+      const pullEpoch = cloudPullEpochRef.current;
       try {
         const [
           { data: stateRow, error: stateErr },
@@ -481,6 +511,11 @@ export default function App() {
           client.from('zivora_products').select('*').order('created_at', { ascending: false }),
           client.from('zivora_orders').select('*').order('created_at', { ascending: false }),
         ]);
+
+        // Discard stale background pull if a newer local save/delete started mid-flight
+        if (pullEpoch !== cloudPullEpochRef.current) {
+          return;
+        }
 
         if (stateErr) throw stateErr;
         if (prodErr) throw prodErr;
@@ -545,7 +580,31 @@ export default function App() {
         const hasCloudStoreRow = Boolean(stateRow?.payload);
         if (Array.isArray(prodRows)) {
           if (prodRows.length > 0 || hasCloudStoreRow) {
-            setProducts(prodRows as Product[]);
+            const nowMs = Date.now();
+            const normalizedCloud = prodRows.map(normalizeProductRow);
+            const cloudIds = new Set(normalizedCloud.map((cp) => cp.id));
+
+            // Keep recently saved local edits intact for 20s against lagging realtime echoes
+            const mergedCloud = normalizedCloud.map((cp) => {
+              const pending = pendingSavedProductsRef.current.get(cp.id);
+              if (!pending) return cp;
+              if (pending.expiresAt <= nowMs) {
+                pendingSavedProductsRef.current.delete(cp.id);
+                return cp;
+              }
+              return pending.product;
+            });
+
+            const missingPending: Product[] = [];
+            pendingSavedProductsRef.current.forEach((pending, pid) => {
+              if (pending.expiresAt <= nowMs) {
+                pendingSavedProductsRef.current.delete(pid);
+              } else if (!cloudIds.has(pid)) {
+                missingPending.push(pending.product);
+              }
+            });
+
+            setProducts([...missingPending, ...mergedCloud]);
           } else if (!hadLocalProductsOnBootRef.current) {
             setProducts((prev) => (prev.length ? prev : INITIAL_PRODUCTS));
           }
@@ -883,6 +942,7 @@ export default function App() {
       created_at: now,
     };
 
+    cloudPullEpochRef.current += 1;
     // Deduct stock cleanly
     const updatedProducts = products.map((p) => {
       const inCart = cart.find((c) => c.id === p.id);
@@ -1367,11 +1427,19 @@ export default function App() {
       orderId: orderId || undefined,
       createdAt: new Date().toISOString(),
     };
+    cloudPullEpochRef.current += 1;
     const nextProducts = products.map((p) =>
       p.id === productId
         ? { ...p, reviews: [newReview, ...(p.reviews || [])] }
         : p
     );
+    const updatedTarget = nextProducts.find((p) => p.id === productId);
+    if (updatedTarget) {
+      pendingSavedProductsRef.current.set(updatedTarget.id, {
+        product: updatedTarget,
+        expiresAt: Date.now() + 20_000,
+      });
+    }
     setProducts(nextProducts);
     if (selectedProduct && selectedProduct.id === productId) {
       const updatedSelected = nextProducts.find((p) => p.id === productId) || null;
@@ -1402,38 +1470,82 @@ export default function App() {
   const handleSaveProduct = async (
     draft: Omit<Product, 'id' | 'reviews'>,
     editId?: string
-  ) => {
-    let savedProd: Product;
+  ): Promise<boolean> => {
+    cloudPullEpochRef.current += 1;
+    const cleanDraft: Omit<Product, 'id' | 'reviews'> = {
+      ...draft,
+      images: normalizeImageList(draft.images),
+    };
+
+    let savedProd: Product | null = null;
     let nextList: Product[];
     if (editId) {
       nextList = products.map((p) => {
         if (p.id !== editId) return p;
-        savedProd = { ...p, ...draft };
+        savedProd = { ...p, ...cleanDraft };
         return savedProd;
       });
+      if (!savedProd) {
+        savedProd = {
+          ...cleanDraft,
+          id: editId,
+          reviews: [],
+        };
+        nextList = [savedProd, ...products];
+      }
     } else {
       savedProd = {
-        ...draft,
+        ...cleanDraft,
         id: 'zv-prod-' + Date.now(),
         reviews: [],
       };
       nextList = [savedProd, ...products];
     }
+
+    pendingSavedProductsRef.current.set(savedProd.id, {
+      product: savedProd,
+      expiresAt: Date.now() + 25_000,
+    });
     setProducts(nextList);
-    showToast(editId ? 'Product updated' : 'New product published!', 'success');
+
     if (sbClientRef.current) {
-      try {
-        const { error } = await sbClientRef.current.from('zivora_products').upsert(savedProd!);
-        if (error) throw error;
-      } catch (err) {
-        const msg = extractSupabaseError(err);
-        setCloudError(msg);
-        showToast(`Cloud sync failed: ${msg}`, 'error');
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const { error } = await sbClientRef.current
+            .from('zivora_products')
+            .upsert(savedProd);
+          if (error) throw error;
+          lastErr = null;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
       }
+      if (lastErr) {
+        const msg = extractSupabaseError(lastErr);
+        setCloudError(msg);
+        showToast(
+          `Cloud sync failed: ${msg} — Photo dubara check karke Save karein`,
+          'error'
+        );
+        return false;
+      }
+      setCloudError('');
+      showToast(
+        editId ? 'Product updated & synced to Cloud!' : 'New product published & synced!',
+        'success'
+      );
+      return true;
     }
+
+    showToast(editId ? 'Product updated' : 'New product published!', 'success');
+    return true;
   };
 
   const handleDeleteProduct = async (productId: string) => {
+    cloudPullEpochRef.current += 1;
+    pendingSavedProductsRef.current.delete(productId);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setSelectedProduct((prev) => (prev?.id === productId ? null : prev));
     showToast('Product deleted', 'info');

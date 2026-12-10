@@ -483,3 +483,133 @@ export function decodeProductSpec(
   }
   return { label: defaultLabel, value: str.trim(), hasCustomLabel: false };
 }
+
+export async function compressProductPhotoToDataUrl(
+  file: File,
+  maxDim = 900
+): Promise<string> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return '';
+  if (rawUrl.length <= 135_000) return rawUrl;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w0 = img.naturalWidth || img.width || maxDim;
+        const h0 = img.naturalHeight || img.height || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w0, h0));
+        const w = Math.max(1, Math.round(w0 * scale));
+        const h = Math.max(1, Math.round(h0 * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(compressed.length < rawUrl.length ? compressed : rawUrl);
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+function cleanSingleImageUrl(raw: string): string {
+  let s = String(raw || '')
+    .trim()
+    .replace(/&amp;/g, '&');
+  if (!s) return '';
+
+  // Unwrap Google Images redirect links (?imgurl=...)
+  if (/^https?:\/\/([^/]+\.)?google\.[a-z.]+\/(imgres|url)\?/i.test(s)) {
+    try {
+      const u = new URL(s);
+      const inner = u.searchParams.get('imgurl') || u.searchParams.get('url') || u.searchParams.get('q');
+      if (inner && /^https?:\/\//i.test(inner)) {
+        s = inner.trim();
+      }
+    } catch {
+      // Keep original if URL parsing fails
+    }
+  }
+  return s;
+}
+
+export function parseProductImageUrls(raw: string): {
+  urls: string[];
+  rejectedBlob: number;
+  rejectedInvalid: number;
+} {
+  const input = String(raw || '').trim();
+  if (!input) return { urls: [], rejectedBlob: 0, rejectedInvalid: 0 };
+
+  if (input.startsWith('data:image/')) {
+    return { urls: [input], rejectedBlob: 0, rejectedInvalid: 0 };
+  }
+
+  const tokens = input
+    .split(/[\s,]+/)
+    .map((t) => cleanSingleImageUrl(t))
+    .filter(Boolean);
+
+  const urls: string[] = [];
+  let rejectedBlob = 0;
+  let rejectedInvalid = 0;
+
+  for (const tok of tokens) {
+    if (tok.startsWith('blob:')) {
+      rejectedBlob += 1;
+      continue;
+    }
+    if (
+      /^https?:\/\//i.test(tok) ||
+      tok.startsWith('data:image/') ||
+      tok.startsWith('/')
+    ) {
+      if (!urls.includes(tok)) urls.push(tok);
+    } else {
+      rejectedInvalid += 1;
+    }
+  }
+
+  return { urls, rejectedBlob, rejectedInvalid };
+}
+
+export function normalizeImageList(raw: unknown): string[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) arr = parsed;
+      } catch {
+        arr = [trimmed];
+      }
+    } else {
+      arr = [trimmed];
+    }
+  }
+
+  const out: string[] = [];
+  for (const item of arr) {
+    const cleaned = cleanSingleImageUrl(String(item || ''));
+    if (cleaned && !cleaned.startsWith('blob:') && !out.includes(cleaned)) {
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+

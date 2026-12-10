@@ -161,7 +161,10 @@ interface AdminDashboardProps {
   onRemoveCategory: (catId: string) => void;
   onAddSubcategory: (parentName: string, subName: string) => void;
   onRemoveSubcategory: (catId: string, subName: string) => void;
-  onSaveProduct: (product: Omit<Product, 'id' | 'reviews'>, editId?: string) => void;
+  onSaveProduct: (
+    product: Omit<Product, 'id' | 'reviews'>,
+    editId?: string
+  ) => Promise<boolean> | boolean | void;
   onDeleteProduct: (productId: string) => void;
   onAddCoupon: (coupon: CouponCode) => void;
   onToggleCoupon: (code: string) => void;
