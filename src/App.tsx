@@ -2274,13 +2274,13 @@ export default function App() {
                   >
                     <div
                       onClick={() => setSelectedProduct(p)}
-                      className="relative aspect-[4/3] bg-slate-100 overflow-hidden cursor-pointer"
+                      className="relative aspect-square bg-white border-b border-slate-100 overflow-hidden cursor-pointer"
                     >
                       <SafeImage
                         src={p.images?.[0]}
                         alt={p.title}
                         fallbackLabel={p.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
                       />
                       {disc > 0 && (
                         <span className="absolute top-2.5 left-2.5 bg-emerald-600 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-md tabular-nums">

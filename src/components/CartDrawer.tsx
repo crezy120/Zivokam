@@ -247,7 +247,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     <SafeImage
                       src={item.image}
                       alt={item.title}
-                      className="w-14 h-14 rounded-lg object-cover bg-white border border-slate-200 shrink-0"
+                      className="w-14 h-14 rounded-lg object-contain p-0.5 bg-white border border-slate-200 shrink-0"
                     />
                     <div className="flex-1 min-w-0">
                       <h4 className="text-xs font-bold text-slate-900 truncate">{item.title}</h4>

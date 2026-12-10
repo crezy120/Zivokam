@@ -622,7 +622,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                   key={`${src.slice(0, 30)}-${idx}`}
                   className="relative w-16 h-16 rounded-xl border border-slate-300 overflow-hidden bg-white"
                 >
-                  <SafeImage src={src} alt={`Draft ${idx + 1}`} className="w-full h-full object-cover" />
+                  <SafeImage src={src} alt={`Draft ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
                   <button
                     type="button"
                     onClick={() =>
@@ -804,7 +804,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               <SafeImage
                 src={p.images?.[0]}
                 alt={p.title}
-                className="w-14 h-14 rounded-xl object-cover bg-white border border-slate-200 shrink-0"
+                className="w-14 h-14 rounded-xl object-contain p-0.5 bg-white border border-slate-200 shrink-0"
               />
               <div className="flex-1 min-w-0">
                 <p className="text-[11px] font-bold text-brand truncate">

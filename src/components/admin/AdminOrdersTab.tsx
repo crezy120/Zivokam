@@ -537,7 +537,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       <SafeImage
                         src={imgSrc}
                         alt={item.title}
-                        className="w-11 h-11 rounded-lg object-cover border border-slate-200 bg-white shrink-0"
+                        className="w-11 h-11 rounded-lg object-contain p-0.5 border border-slate-200 bg-white shrink-0"
                       />
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-slate-800 text-xs truncate">{item.title}</p>

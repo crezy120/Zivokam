@@ -253,10 +253,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 onMouseMove={handleDesktopZoomMove}
                 onMouseLeave={resetZoom}
                 onClick={handleMobileZoomToggle}
-                className="zoom-viewport relative aspect-square rounded-2xl bg-slate-100 border border-slate-200 flex items-center justify-center cursor-zoom-in"
+                className="zoom-viewport relative aspect-square rounded-2xl bg-white border border-slate-200 flex items-center justify-center cursor-zoom-in overflow-hidden"
               >
                 <div
-                  className="w-full h-full transition-transform duration-200 ease-out"
+                  className="w-full h-full flex items-center justify-center transition-transform duration-200 ease-out"
                   style={{
                     transformOrigin: zoomOrigin,
                     transform: `scale(${zoomScale})`,
@@ -266,7 +266,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     src={selectedImage}
                     alt={product.title}
                     fallbackLabel={product.title}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain p-1.5"
                   />
                 </div>
                 {discountPct > 0 && (
@@ -286,11 +286,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         setSelectedImage(url);
                         resetZoom();
                       }}
-                      className={`w-14 h-14 rounded-xl border-2 overflow-hidden shrink-0 transition ${
+                      className={`w-14 h-14 rounded-xl border-2 bg-white overflow-hidden shrink-0 transition ${
                         selectedImage === url ? 'border-brand' : 'border-slate-200 hover:border-slate-400'
                       }`}
                     >
-                      <SafeImage src={url} alt={`${product.title} ${idx + 1}`} className="w-full h-full object-cover" />
+                      <SafeImage src={url} alt={`${product.title} ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
                     </button>
                   ))}
                 </div>
