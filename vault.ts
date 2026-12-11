@@ -1,0 +1,615 @@
+import {
+  CancelCutoffStage,
+  LifecycleConfig,
+  OrderRecord,
+  ReturnRequest,
+  StructuredAddress,
+} from '../types/store';
+
+export const STORAGE_KEYS = {
+  CATEGORIES: 'zivora_cats_v2',
+  PRODUCTS: 'zivora_prods_v2',
+  ORDERS: 'zivora_orders_v2',
+  COUPONS: 'zivora_coupons_v2',
+  SETTINGS: 'zivora_settings_v2',
+  CART: 'zivora_cart_v2',
+  USER: 'zivora_user_v2',
+  ADDRESS_OBJ: 'zivora_addr_struct_v2',
+  LIFECYCLE_CONFIG: 'zivora_order_lifecycle_config_v1',
+  SUPPORT_TICKETS: 'zivora_support_tickets_v1',
+  RETURN_REQUESTS: 'zivora_return_requests_v1',
+  VISITED_CUSTOMERS: 'zivora_visited_customers',
+  DELETED_CUSTOMERS: 'zivora_deleted_customers',
+  ORDER_TRACKING: 'zivora_order_tracking_v1',
+  SB_URL: 'zivora_sb_url',
+  SB_KEY: 'zivora_sb_key',
+} as const;
+
+const IDB_DB_NAME = 'zivora_media_vault_v1';
+const IDB_STORE_NAME = 'return_proofs';
+
+export function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveJson<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+function openMediaDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || !window.indexedDB) {
+      resolve(null);
+      return;
+    }
+    const req = window.indexedDB.open(IDB_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+        db.createObjectStore(IDB_STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => resolve(null);
+  });
+}
+
+export async function saveReturnProofToVault(reqObj: ReturnRequest): Promise<boolean> {
+  const db = await openMediaDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+    tx.objectStore(IDB_STORE_NAME).put(reqObj);
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => resolve(false);
+  });
+}
+
+export async function deleteReturnProofFromVault(retId: string): Promise<boolean> {
+  const db = await openMediaDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+    tx.objectStore(IDB_STORE_NAME).delete(String(retId));
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => resolve(false);
+  });
+}
+
+export async function loadAllReturnProofsFromVault(): Promise<ReturnRequest[]> {
+  const db = await openMediaDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+    const req = tx.objectStore(IDB_STORE_NAME).getAll();
+    req.onsuccess = () => resolve((req.result as ReturnRequest[]) || []);
+    req.onerror = () => resolve([]);
+  });
+}
+
+export function stripMediaForLocalStorage(requests: ReturnRequest[]): ReturnRequest[] {
+  return requests.map((r) => ({
+    ...r,
+    photoPreviews: (r.photoPreviews || []).map((p) => ({
+      ...p,
+      dataUrl: '',
+    })),
+    videoDataUrl: '',
+  }));
+}
+
+export function formatDateTimeIN(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatDateIN(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+const STAGE_RANK: Record<string, number> = {
+  Pending: 1,
+  Confirmed: 2,
+  Shipped: 3,
+  Delivered: 4,
+};
+
+export function canCustomerCancelOrder(
+  order: OrderRecord,
+  cutoff: CancelCutoffStage
+): boolean {
+  if (!order) return false;
+  if (
+    order.status === 'Cancelled' ||
+    order.status === 'Return Requested' ||
+    order.status === 'Return Approved' ||
+    order.cancelled_by === 'Admin'
+  ) {
+    return false;
+  }
+  if (!cutoff || cutoff === 'None') return false;
+
+  const currentRank = STAGE_RANK[order.status] ?? 0;
+  if (!currentRank) return false;
+
+  if (cutoff === 'Pending') {
+    return currentRank === 1;
+  }
+
+  const cutoffRank = STAGE_RANK[cutoff] ?? 0;
+  if (!cutoffRank) return false;
+
+  // Block cancel once order reaches the configured stage or beyond
+  return currentRank < cutoffRank;
+}
+
+export function getReturnEligibility(
+  order: OrderRecord,
+  config: LifecycleConfig,
+  lang: 'en' | 'hi' = 'en'
+): { eligible: boolean; daysLeft: number; reason: string } {
+  const daysLimit = Math.max(0, Number(config.returnWindowDays ?? 7));
+  if (!order || order.status !== 'Delivered') {
+    return {
+      eligible: false,
+      daysLeft: 0,
+      reason:
+        lang === 'hi'
+          ? 'ऑर्डर डिलीवर होने के बाद ही रिटर्न विकल्प खुलेगा।'
+          : 'Return option opens after the order is marked Delivered.',
+    };
+  }
+
+  const baseDateStr = order.delivered_at || order.updated_at || order.created_at;
+  const deliveredTime = baseDateStr ? new Date(baseDateStr).getTime() : Date.now();
+  const elapsedDays = Math.floor((Date.now() - deliveredTime) / (1000 * 60 * 60 * 24));
+
+  if (elapsedDays > daysLimit) {
+    return {
+      eligible: false,
+      daysLeft: 0,
+      reason:
+        lang === 'hi'
+          ? `नीति सूचना: रिटर्न का समय समाप्त हो गया है (डिलीवरी के ${daysLimit} दिनों की रिटर्न नीति पूरी हो चुकी है)।`
+          : `Policy Note: Return window closed (${daysLimit}-day return policy from delivery has expired).`,
+    };
+  }
+
+  const daysLeft = Math.max(0, daysLimit - elapsedDays);
+  return {
+    eligible: true,
+    daysLeft,
+    reason:
+      lang === 'hi'
+        ? `रिटर्न विंडो सक्रिय है (${daysLeft} दिन शेष)।`
+        : `Return window is active (${daysLeft} day${daysLeft === 1 ? '' : 's'} left).`,
+  };
+}
+
+export function formatStructuredAddress(addr: StructuredAddress): string {
+  const parts = [
+    addr.contactName && addr.contactPhone
+      ? `${addr.contactName.trim()} (${addr.contactPhone.trim()})`
+      : addr.contactName.trim() || addr.contactPhone.trim(),
+    addr.house.trim(),
+    addr.street.trim(),
+    addr.landmark.trim() ? `Near ${addr.landmark.trim()}` : '',
+    [addr.city.trim(), addr.state.trim()].filter(Boolean).join(', '),
+    addr.pincode.trim() ? `PIN - ${addr.pincode.trim()}` : '',
+  ].filter(Boolean);
+  return parts.join(', ');
+}
+
+export function downloadCsvFile(filename: string, rows: Array<Array<string | number>>): void {
+  const escapeCell = (val: string | number) => {
+    const str = String(val ?? '');
+    if (/[",\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+  const csvContent = '\uFEFF' + rows.map((row) => row.map(escapeCell).join(',')).join('\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => resolve('');
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function resizeIconFileToDataUrl(file: File, maxSize = 96): Promise<string> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return '';
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxSize / Math.max(img.width || maxSize, img.height || maxSize));
+        const w = Math.max(1, Math.round((img.width || maxSize) * scale));
+        const h = Math.max(1, Math.round((img.height || maxSize) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png', 0.85));
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+export async function compressReviewPhotoToDataUrl(file: File, maxDim = 640): Promise<string> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return '';
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+        const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.68));
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+export function buildStoreBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+export function buildProductShareUrl(productId: string): string {
+  const base = buildStoreBaseUrl();
+  if (!base) return '';
+  return `${base}?product=${encodeURIComponent(productId)}`;
+}
+
+export async function shareWithFriend(payload: {
+  title: string;
+  text: string;
+  url?: string;
+}): Promise<'shared' | 'copied' | 'cancelled' | 'failed'> {
+  const shareUrl = payload.url || buildStoreBaseUrl();
+  const fullText = shareUrl ? `${payload.text}\n${shareUrl}` : payload.text;
+
+  if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    try {
+      await navigator.share({
+        title: payload.title,
+        text: payload.text,
+        url: shareUrl,
+      });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return 'cancelled';
+      }
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(fullText);
+      return 'copied';
+    } catch {
+      // Fallback for restricted iframe environments
+    }
+  }
+
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = fullText;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    if (ok) return 'copied';
+  } catch {
+    // Ignore
+  }
+
+  return 'failed';
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+export function buildCourierTrackingUrl(
+  courierName?: string,
+  trackingId?: string,
+  customUrl?: string
+): string {
+  const cleanCustom = (customUrl || '').trim();
+  if (/^https?:\/\//i.test(cleanCustom)) {
+    return cleanCustom;
+  }
+
+  const id = (trackingId || '').trim();
+  const courier = (courierName || '').trim().toLowerCase();
+  if (!id) return '';
+
+  const encId = encodeURIComponent(id);
+  if (courier.includes('shiprocket')) {
+    return `https://shiprocket.co/tracking/${encId}`;
+  }
+  if (courier.includes('delhivery')) {
+    return `https://www.delhivery.com/track-v2/package/${encId}`;
+  }
+  if (courier.includes('bluedart') || courier.includes('blue dart')) {
+    return `https://www.bluedart.com/tracking?trackFor=0&trackNo=${encId}`;
+  }
+  if (courier.includes('xpressbees')) {
+    return `https://www.xpressbees.com/shipment/tracking?awbNo=${encId}`;
+  }
+  if (courier.includes('ekart')) {
+    return `https://ekartlogistics.com/track/${encId}`;
+  }
+  if (courier.includes('shadowfax')) {
+    return `https://tracker.shadowfax.in/#/track/${encId}`;
+  }
+  if (courier.includes('ecom')) {
+    return `https://ecomexpress.in/tracking/?awb_field=${encId}`;
+  }
+  if (courier.includes('nimbus')) {
+    return `https://ship.nimbuspost.com/shipping/tracking/${encId}`;
+  }
+  if (courier.includes('dtdc')) {
+    return `https://www.dtdc.in/trace.asp`;
+  }
+  if (courier.includes('valmo')) {
+    return `https://www.valmo.in/track`;
+  }
+  if (courier.includes('india post') || courier.includes('indiapost')) {
+    return `https://www.indiapost.gov.in/_layouts/15/dop.portal.tracking/trackconsignment.aspx`;
+  }
+  return `https://www.google.com/search?q=${encodeURIComponent(
+    `${courierName || ''} tracking ${id}`.trim()
+  )}`;
+}
+
+const SPEC_PREFIX = '__ZVSPEC__:';
+
+export function encodeProductSpec(label: string, value: string, defaultLabel: string): string {
+  const cleanVal = String(value || '').trim();
+  const cleanLbl = String(label || '').trim();
+  if (!cleanVal && !cleanLbl) return '';
+  if (!cleanLbl || cleanLbl === defaultLabel) {
+    return cleanVal;
+  }
+  return `${SPEC_PREFIX}${cleanLbl}\n${cleanVal}`;
+}
+
+export function decodeProductSpec(
+  raw: string | undefined,
+  defaultLabel: string
+): { label: string; value: string; hasCustomLabel: boolean } {
+  const str = String(raw || '');
+  if (str.startsWith(SPEC_PREFIX)) {
+    const body = str.slice(SPEC_PREFIX.length);
+    const nlIdx = body.indexOf('\n');
+    if (nlIdx >= 0) {
+      const lbl = body.slice(0, nlIdx).trim() || defaultLabel;
+      const val = body.slice(nlIdx + 1).trim();
+      return { label: lbl, value: val, hasCustomLabel: true };
+    }
+    return { label: body.trim() || defaultLabel, value: '', hasCustomLabel: true };
+  }
+  return { label: defaultLabel, value: str.trim(), hasCustomLabel: false };
+}
+
+export async function compressProductPhotoToDataUrl(
+  file: File,
+  maxDim = 900
+): Promise<string> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return '';
+  if (rawUrl.length <= 135_000) return rawUrl;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w0 = img.naturalWidth || img.width || maxDim;
+        const h0 = img.naturalHeight || img.height || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w0, h0));
+        const w = Math.max(1, Math.round(w0 * scale));
+        const h = Math.max(1, Math.round(h0 * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(compressed.length < rawUrl.length ? compressed : rawUrl);
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.onerror = () => resolve(rawUrl);
+    img.src = rawUrl;
+  });
+}
+
+function cleanSingleImageUrl(raw: string): string {
+  let s = String(raw || '')
+    .trim()
+    .replace(/&amp;/g, '&');
+  if (!s) return '';
+
+  // Unwrap Google Images redirect links (?imgurl=...)
+  if (/^https?:\/\/([^/]+\.)?google\.[a-z.]+\/(imgres|url)\?/i.test(s)) {
+    try {
+      const u = new URL(s);
+      const inner = u.searchParams.get('imgurl') || u.searchParams.get('url') || u.searchParams.get('q');
+      if (inner && /^https?:\/\//i.test(inner)) {
+        s = inner.trim();
+      }
+    } catch {
+      // Keep original if URL parsing fails
+    }
+  }
+  return s;
+}
+
+export function parseProductImageUrls(raw: string): {
+  urls: string[];
+  rejectedBlob: number;
+  rejectedInvalid: number;
+} {
+  const input = String(raw || '').trim();
+  if (!input) return { urls: [], rejectedBlob: 0, rejectedInvalid: 0 };
+
+  if (input.startsWith('data:image/')) {
+    return { urls: [input], rejectedBlob: 0, rejectedInvalid: 0 };
+  }
+
+  const tokens = input
+    .split(/[\s,]+/)
+    .map((t) => cleanSingleImageUrl(t))
+    .filter(Boolean);
+
+  const urls: string[] = [];
+  let rejectedBlob = 0;
+  let rejectedInvalid = 0;
+
+  for (const tok of tokens) {
+    if (tok.startsWith('blob:')) {
+      rejectedBlob += 1;
+      continue;
+    }
+    if (
+      /^https?:\/\//i.test(tok) ||
+      tok.startsWith('data:image/') ||
+      tok.startsWith('/')
+    ) {
+      if (!urls.includes(tok)) urls.push(tok);
+    } else {
+      rejectedInvalid += 1;
+    }
+  }
+
+  return { urls, rejectedBlob, rejectedInvalid };
+}
+
+export function normalizeImageList(raw: unknown): string[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) arr = parsed;
+      } catch {
+        arr = [trimmed];
+      }
+    } else {
+      arr = [trimmed];
+    }
+  }
+
+  const out: string[] = [];
+  for (const item of arr) {
+    const cleaned = cleanSingleImageUrl(String(item || ''));
+    if (cleaned && !cleaned.startsWith('blob:') && !out.includes(cleaned)) {
+      out.push(cleaned);
+    }
+  }
+  return out;
+}
+
