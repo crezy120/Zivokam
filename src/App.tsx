@@ -73,7 +73,7 @@ import {
 import { CategoryIcon, SafeImage } from './components/SafeImage';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
-import { PolicyModal } from './components/PolicyModal';
+import { PolicyModal, PolicyTabKey } from './components/PolicyModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerModal } from './components/CustomerModal';
 import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
@@ -285,6 +285,7 @@ export default function App() {
   const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTabKey>('all');
   const [supportModalOpen, setSupportModalOpen] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<OrderRecord | null>(null);
 
@@ -406,6 +407,31 @@ export default function App() {
       setSelectedProduct(found);
     }
   }, [products]);
+
+  useEffect(() => {
+    const applyPolicyHash = () => {
+      const h = (window.location.hash || '').toLowerCase();
+      if (h === '#privacy-policy' || h === '#privacy') {
+        setPolicyTab('privacy');
+        setPolicyModalOpen(true);
+      } else if (h === '#terms' || h === '#terms-and-conditions') {
+        setPolicyTab('terms');
+        setPolicyModalOpen(true);
+      } else if (h === '#refund-policy' || h === '#refund' || h === '#cancellation') {
+        setPolicyTab('refund');
+        setPolicyModalOpen(true);
+      } else if (h === '#shipping-policy' || h === '#shipping') {
+        setPolicyTab('shipping');
+        setPolicyModalOpen(true);
+      } else if (h === '#contact' || h === '#contact-us') {
+        setPolicyTab('contact');
+        setPolicyModalOpen(true);
+      }
+    };
+    applyPolicyHash();
+    window.addEventListener('hashchange', applyPolicyHash);
+    return () => window.removeEventListener('hashchange', applyPolicyHash);
+  }, []);
 
   /* =========================
    * VISITOR TRACKING ON LOGIN
@@ -2676,13 +2702,73 @@ export default function App() {
               {t.policiesSupport}
             </h4>
             <p className="text-slate-400 leading-relaxed">{displaySettings.returnPolicy}</p>
-            <button
-              type="button"
-              onClick={() => setPolicyModalOpen(true)}
-              className="text-amber-300 hover:underline font-semibold"
-            >
-              {t.viewFullPolicy}
-            </button>
+            <div className="flex flex-col items-start gap-1.5 pt-0.5">
+              <a
+                href="#refund-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPolicyTab('refund');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-slate-300 hover:text-amber-300 hover:underline font-medium"
+              >
+                {t.refundCancellationLink}
+              </a>
+              <a
+                href="#shipping-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPolicyTab('shipping');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-slate-300 hover:text-amber-300 hover:underline font-medium"
+              >
+                {t.shippingPolicyLink}
+              </a>
+              <a
+                href="#privacy-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPolicyTab('privacy');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-slate-300 hover:text-amber-300 hover:underline font-medium"
+              >
+                {t.privacyPolicyLink}
+              </a>
+              <a
+                href="#terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPolicyTab('terms');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-slate-300 hover:text-amber-300 hover:underline font-medium"
+              >
+                {t.termsConditionsLink}
+              </a>
+              <a
+                href="#contact"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPolicyTab('contact');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-slate-300 hover:text-amber-300 hover:underline font-medium"
+              >
+                {t.contactUsLink}
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  setPolicyTab('all');
+                  setPolicyModalOpen(true);
+                }}
+                className="text-amber-300 hover:underline font-semibold pt-1"
+              >
+                {t.viewFullPolicy}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2763,9 +2849,15 @@ export default function App() {
 
       <PolicyModal
         open={policyModalOpen}
+        initialTab={policyTab}
         settings={displaySettings}
         lang={lang}
-        onClose={() => setPolicyModalOpen(false)}
+        onClose={() => {
+          setPolicyModalOpen(false);
+          if (window.location.hash) {
+            window.history.replaceState(null, '', window.location.pathname + window.location.search);
+          }
+        }}
       />
 
       <SupportChooserModal
