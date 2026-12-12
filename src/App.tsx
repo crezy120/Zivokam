@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import {
   AlertCircle,
+  BellRing,
   Camera,
   CheckCircle2,
   ClipboardList,
@@ -23,11 +24,13 @@ import {
   Tag,
   Truck,
   User,
+  X,
 } from 'lucide-react';
 import {
   CartItem,
   Category,
   CouponCode,
+  CustomerAddressBook,
   CustomerUser,
   LifecycleConfig,
   OrderRecord,
@@ -35,6 +38,9 @@ import {
   OrderTrackingMap,
   Product,
   ReturnRequest,
+  SavedCustomerAddress,
+  StockNotifyEntry,
+  StockNotifyMap,
   StoreSettings,
   StructuredAddress,
   SupportTicket,
@@ -51,10 +57,14 @@ import {
 } from './data/defaults';
 import {
   buildProductShareUrl,
+  compressImageToBlob,
+  compressProductPhotoToDataUrl,
   deleteReturnProofFromVault,
+  isSameStructuredAddress,
   loadAllReturnProofsFromVault,
   loadJson,
   normalizeImageList,
+  parseFormattedAddress,
   saveJson,
   saveReturnProofToVault,
   shareWithFriend,
@@ -79,6 +89,7 @@ import { CustomerModal } from './components/CustomerModal';
 import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
 import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
 import { initMetaPixel, trackMetaEvent } from './utils/metaPixel';
+import { RichHighlightText } from './utils/richText';
 
 type PriceFilterKey = 'ALL' | 'T1' | 'T2' | 'T3' | 'T4' | 'WHOLESALE';
 type SortOption = 'featured' | 'low-high' | 'high-low';
@@ -253,6 +264,12 @@ export default function App() {
   const [orderTrackingMap, setOrderTrackingMap] = useState<OrderTrackingMap>(() =>
     loadJson(STORAGE_KEYS.ORDER_TRACKING, {})
   );
+  const [customerAddresses, setCustomerAddresses] = useState<CustomerAddressBook>(() =>
+    loadJson(STORAGE_KEYS.SAVED_ADDRESSES, {})
+  );
+  const [stockNotifyRequests, setStockNotifyRequests] = useState<StockNotifyMap>(() =>
+    loadJson(STORAGE_KEYS.STOCK_NOTIFY_REQUESTS, {})
+  );
 
   /* =========================
    * SUPABASE CLOUD STATE
@@ -291,6 +308,9 @@ export default function App() {
 
   const [adminMode, setAdminMode] = useState(false);
   const [adminPassModalOpen, setAdminPassModalOpen] = useState(false);
+  const [notifyPromptProduct, setNotifyPromptProduct] = useState<Product | null>(null);
+  const [notifyGuestName, setNotifyGuestName] = useState('');
+  const [notifyGuestPhone, setNotifyGuestPhone] = useState('');
   const tapStateRef = useRef<{ count: number; timer: number | null }>({ count: 0, timer: null });
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -338,6 +358,11 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.VISITED_CUSTOMERS, visitedCustomers), [visitedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.DELETED_CUSTOMERS, deletedCustomers), [deletedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.ORDER_TRACKING, orderTrackingMap), [orderTrackingMap]);
+  useEffect(() => saveJson(STORAGE_KEYS.SAVED_ADDRESSES, customerAddresses), [customerAddresses]);
+  useEffect(
+    () => saveJson(STORAGE_KEYS.STOCK_NOTIFY_REQUESTS, stockNotifyRequests),
+    [stockNotifyRequests]
+  );
   useEffect(() => saveLang(lang), [lang]);
 
   /* =========================
@@ -558,9 +583,21 @@ export default function App() {
             visitedCustomers?: VisitedCustomer[];
             returnRequests?: ReturnRequest[];
             orderTrackingMap?: OrderTrackingMap;
+            customerAddresses?: CustomerAddressBook;
+            stockNotifyRequests?: StockNotifyMap;
           };
-          if (p.categories?.length) setCategories(p.categories);
-          if (p.coupons) setCoupons(p.coupons);
+          if (p.categories?.length) {
+            const uniqueCats = Array.from(
+              new Map(p.categories.map((c) => [c.id, { ...c, subcategories: Array.from(new Set(c.subcategories || [])) }])).values()
+            );
+            setCategories(uniqueCats);
+          }
+          if (p.coupons) {
+            const uniqueCoupons = Array.from(
+              new Map(p.coupons.map((c) => [c.code.toUpperCase(), c])).values()
+            );
+            setCoupons(uniqueCoupons);
+          }
           if (p.settings) {
             const { next: migratedCloudSettings, changed } = migrateZivokamBrand({
               ...INITIAL_SETTINGS,
@@ -590,6 +627,12 @@ export default function App() {
           if (p.orderTrackingMap) {
             latestTrackingMap = p.orderTrackingMap;
             setOrderTrackingMap((prev) => ({ ...prev, ...p.orderTrackingMap }));
+          }
+          if (p.customerAddresses && typeof p.customerAddresses === 'object') {
+            setCustomerAddresses(p.customerAddresses);
+          }
+          if (p.stockNotifyRequests && typeof p.stockNotifyRequests === 'object') {
+            setStockNotifyRequests(p.stockNotifyRequests);
           }
           if (p.returnRequests) {
             setReturnRequests((prev) => {
@@ -630,14 +673,24 @@ export default function App() {
               }
             });
 
-            setProducts([...missingPending, ...mergedCloud]);
+            const combinedProducts = [...missingPending, ...mergedCloud];
+            const uniqueProducts = Array.from(
+              new Map(
+                combinedProducts.map((item, i) => [item.id || `prod-${i}`, item])
+              ).values()
+            );
+            setProducts(uniqueProducts);
           } else if (!hadLocalProductsOnBootRef.current) {
             setProducts((prev) => (prev.length ? prev : INITIAL_PRODUCTS));
           }
         }
         if (Array.isArray(ordRows)) {
           if (ordRows.length > 0 || hasCloudStoreRow) {
-            setOrders(mergeTrackingIntoOrders(ordRows as OrderRecord[], latestTrackingMap));
+            const mergedOrds = mergeTrackingIntoOrders(ordRows as OrderRecord[], latestTrackingMap);
+            const uniqueOrders = Array.from(
+              new Map(mergedOrds.map((o, i) => [o.id || `ord-${i}`, o])).values()
+            );
+            setOrders(uniqueOrders);
           } else if (Object.keys(latestTrackingMap).length > 0) {
             setOrders((prev) => mergeTrackingIntoOrders(prev, latestTrackingMap));
           }
@@ -785,7 +838,9 @@ export default function App() {
     nextTickets = tickets,
     nextVisited = visitedCustomers,
     nextReturns = returnRequests,
-    nextTrackingMap = orderTrackingMap
+    nextTrackingMap = orderTrackingMap,
+    nextCustomerAddresses = customerAddresses,
+    nextStockNotifyRequests = stockNotifyRequests
   ) => {
     const client = sbClientRef.current;
     if (!client) return;
@@ -801,6 +856,8 @@ export default function App() {
           visitedCustomers: nextVisited,
           returnRequests: compactReturnRequestsForCloud(nextReturns),
           orderTrackingMap: nextTrackingMap,
+          customerAddresses: nextCustomerAddresses,
+          stockNotifyRequests: nextStockNotifyRequests,
         },
       });
       if (error) {
@@ -829,6 +886,8 @@ export default function App() {
           visitedCustomers,
           returnRequests: compactReturnRequestsForCloud(returnRequests),
           orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
         },
       });
       if (stateErr) throw stateErr;
@@ -937,8 +996,379 @@ export default function App() {
     });
   };
 
+  // Watch product stock changes to alert Admin in real-time when any item goes Out of Stock or Low Stock
+  const prevStockMapRef = useRef<Map<string, number> | null>(null);
+  useEffect(() => {
+    if (!products.length) return;
+    if (prevStockMapRef.current === null) {
+      prevStockMapRef.current = new Map(products.map((p) => [p.id, Number(p.stock)]));
+      return;
+    }
+
+    const prevMap = prevStockMapRef.current;
+    const newlyOut: Product[] = [];
+    const newlyLow: Product[] = [];
+    const newlyRestockedForUser: Product[] = [];
+
+    products.forEach((p) => {
+      const nextStock = Number(p.stock);
+      const prevStock = prevMap.get(p.id);
+      if (typeof prevStock === 'number') {
+        if (prevStock > 0 && nextStock <= 0) {
+          newlyOut.push(p);
+        } else if (prevStock > 5 && nextStock > 0 && nextStock <= 5) {
+          newlyLow.push(p);
+        } else if (prevStock <= 0 && nextStock > 0 && user?.phone) {
+          const waiting = stockNotifyRequests[p.id] || [];
+          if (waiting.some((w) => w.customerPhone === user.phone)) {
+            newlyRestockedForUser.push(p);
+          }
+        }
+      }
+      prevMap.set(p.id, nextStock);
+    });
+
+    if (newlyRestockedForUser.length > 0 && !adminMode) {
+      const names = newlyRestockedForUser.map((p) => p.title).join(', ');
+      showToast(
+        lang === 'hi'
+          ? `खुशखबरी! "${names}" अब स्टॉक में आ गया है!`
+          : `Good news! "${names}" is back in stock now!`,
+        'success'
+      );
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          new window.Notification(`${settings.storeName} — Back in Stock!`, {
+            body: `${names} is back in stock. Order now before it sells out!`,
+          });
+        } catch {
+          // Ignore browser restriction
+        }
+      }
+    }
+
+    if (newlyOut.length > 0) {
+      const names = newlyOut.map((p) => p.title).join(', ');
+      if (adminMode) {
+        showToast(`⚠️ Out of Stock Alert: ${names}`, 'error');
+      }
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          new window.Notification(`${settings.storeName} — Out of Stock Alert!`, {
+            body: `${names} just went Out of Stock (0 left). Open Admin to restock.`,
+          });
+        } catch {
+          // Ignore notification constructor restriction on mobile webviews
+        }
+      }
+    } else if (newlyLow.length > 0 && adminMode) {
+      const names = newlyLow.map((p) => `${p.title} (${p.stock} left)`).join(', ');
+      showToast(`Low Stock Alert: ${names}`, 'info');
+    }
+  }, [products, adminMode, settings.storeName, showToast, stockNotifyRequests, user?.phone, lang]);
+
+  const hasCustomerRequestedNotify = (productId: string): boolean => {
+    if (!user?.phone) return false;
+    const list = stockNotifyRequests[productId] || [];
+    return list.some((e) => e.customerPhone === user.phone);
+  };
+
+  const submitStockNotify = (product: Product, customerName: string, customerPhone: string) => {
+    const cleanName = customerName.trim() || 'Customer';
+    const cleanPhone = customerPhone.trim();
+    if (!/^\d{10}$/.test(cleanPhone)) return;
+
+    const existing = stockNotifyRequests[product.id] || [];
+    if (existing.some((e) => e.customerPhone === cleanPhone)) {
+      showToast(t.notifyMeSuccessMsg, 'info');
+      return;
+    }
+
+    const entry: StockNotifyEntry = {
+      id: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      productId: product.id,
+      customerName: cleanName,
+      customerPhone: cleanPhone,
+      createdAt: new Date().toISOString(),
+    };
+    const nextMap: StockNotifyMap = {
+      ...stockNotifyRequests,
+      [product.id]: [entry, ...existing],
+    };
+    cloudPullEpochRef.current += 1;
+    setStockNotifyRequests(nextMap);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      nextMap
+    );
+    showToast(t.notifyMeSuccessMsg, 'success');
+  };
+
+  const handleTriggerNotifyMe = (product: Product) => {
+    if (user && /^\d{10}$/.test(user.phone)) {
+      submitStockNotify(product, user.name, user.phone);
+      return;
+    }
+    setNotifyGuestName(user?.name || '');
+    setNotifyGuestPhone(user?.phone || '');
+    setNotifyPromptProduct(product);
+  };
+
+  const handleClearStockNotify = (productId: string) => {
+    const nextMap: StockNotifyMap = { ...stockNotifyRequests };
+    delete nextMap[productId];
+    cloudPullEpochRef.current += 1;
+    setStockNotifyRequests(nextMap);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      nextMap
+    );
+    showToast('Interest waitlist cleared for product', 'info');
+  };
+
+  const handleValidateLiveStock = async (
+    itemsToCheck: CartItem[]
+  ): Promise<{ ok: boolean; message?: string; latestProducts?: Product[] }> => {
+    if (!itemsToCheck.length) return { ok: false, message: 'Cart is empty' };
+
+    let latestList = products;
+    if (sbClientRef.current) {
+      try {
+        const ids = itemsToCheck.map((it) => it.id);
+        const { data, error } = await sbClientRef.current
+          .from('zivora_products')
+          .select('id, title, stock')
+          .in('id', ids);
+        if (!error && Array.isArray(data) && data.length > 0) {
+          const freshMap = new Map(
+            data.map((row: Record<string, unknown>) => [
+              String(row.id),
+              Math.max(0, Number(row.stock) || 0),
+            ])
+          );
+          latestList = products.map((p) =>
+            freshMap.has(p.id) ? { ...p, stock: freshMap.get(p.id)! } : p
+          );
+          setProducts(latestList);
+        }
+      } catch {
+        // Fallback to local state if temporary network glitch
+      }
+    }
+
+    for (const item of itemsToCheck) {
+      const prod = latestList.find((p) => p.id === item.id);
+      if (!prod) continue;
+      if (Number(prod.stock) <= 0) {
+        return {
+          ok: false,
+          message:
+            lang === 'hi'
+              ? `"${prod.title}" अभी Out of Stock हो गया है!`
+              : `"${prod.title}" just went Out of Stock!`,
+        };
+      }
+      if (Number(item.qty) > Number(prod.stock)) {
+        return {
+          ok: false,
+          message:
+            lang === 'hi'
+              ? `"${prod.title}" के केवल ${prod.stock} पीस बचे हैं`
+              : `Only ${prod.stock} unit(s) left for "${prod.title}"`,
+        };
+      }
+    }
+    return { ok: true, latestProducts: latestList };
+  };
+
+  const getSavedAddressesForPhone = (
+    phone: string,
+    book: CustomerAddressBook = customerAddresses,
+    ordList: OrderRecord[] = orders
+  ): SavedCustomerAddress[] => {
+    const cleanPhone = String(phone || '').trim();
+    if (!cleanPhone) return [];
+    const stored = Array.isArray(book[cleanPhone]) ? [...book[cleanPhone]] : [];
+    ordList.forEach((ord) => {
+      if (String(ord.customer_phone || '').trim() !== cleanPhone || !ord.delivery_address) return;
+      const parsed = parseFormattedAddress(
+        ord.delivery_address,
+        ord.customer_name || '',
+        cleanPhone
+      );
+      if (!parsed || !parsed.house) return;
+      if (!stored.some((sa) => isSameStructuredAddress(sa, parsed))) {
+        stored.push({
+          ...parsed,
+          id: `ord-${ord.id}`,
+          label: 'Previous Order',
+          isDefault: stored.length === 0,
+          updatedAt: ord.created_at || new Date().toISOString(),
+        });
+      }
+    });
+    return stored;
+  };
+
+  const activeUserSavedAddresses = useMemo(
+    () => (user?.phone ? getSavedAddressesForPhone(user.phone, customerAddresses, orders) : []),
+    [user?.phone, customerAddresses, orders]
+  );
+
+  // If saved addresses arrive from Supabase sync after login while address form is blank, pre-fill default address
+  useEffect(() => {
+    if (!user?.phone || !activeUserSavedAddresses.length) return;
+    if (structuredAddress.house.trim() && structuredAddress.pincode.trim()) return;
+    const def =
+      activeUserSavedAddresses.find((a) => a.isDefault) || activeUserSavedAddresses[0];
+    if (def) {
+      setStructuredAddress({
+        contactName: def.contactName,
+        contactPhone: def.contactPhone,
+        house: def.house,
+        street: def.street,
+        landmark: def.landmark,
+        city: def.city,
+        state: def.state,
+        pincode: def.pincode,
+      });
+    }
+  }, [user?.phone, activeUserSavedAddresses, structuredAddress.house, structuredAddress.pincode]);
+
+  const saveAddressForPhone = (
+    phone: string,
+    addrInput: StructuredAddress & { label?: string },
+    silentToast = false
+  ): CustomerAddressBook => {
+    const cleanPhone = String(phone || '').trim();
+    if (!cleanPhone || !addrInput.house.trim()) return customerAddresses;
+
+    const existing = Array.isArray(customerAddresses[cleanPhone])
+      ? customerAddresses[cleanPhone]
+      : [];
+    const nowIso = new Date().toISOString();
+    const cleanedStruct: StructuredAddress = {
+      contactName: addrInput.contactName.trim(),
+      contactPhone: addrInput.contactPhone.trim(),
+      house: addrInput.house.trim(),
+      street: addrInput.street.trim(),
+      landmark: addrInput.landmark.trim(),
+      city: addrInput.city.trim(),
+      state: addrInput.state.trim(),
+      pincode: addrInput.pincode.trim(),
+    };
+
+    const matchIdx = existing.findIndex((a) => isSameStructuredAddress(a, cleanedStruct));
+    let nextList: SavedCustomerAddress[];
+    if (matchIdx >= 0) {
+      const updatedItem: SavedCustomerAddress = {
+        ...existing[matchIdx],
+        ...cleanedStruct,
+        label: addrInput.label?.trim() || existing[matchIdx].label || 'Home',
+        isDefault: true,
+        updatedAt: nowIso,
+      };
+      nextList = [
+        updatedItem,
+        ...existing
+          .filter((_, idx) => idx !== matchIdx)
+          .map((a) => ({ ...a, isDefault: false })),
+      ];
+    } else {
+      const newItem: SavedCustomerAddress = {
+        ...cleanedStruct,
+        id: `addr-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        label: addrInput.label?.trim() || 'Home',
+        isDefault: true,
+        updatedAt: nowIso,
+      };
+      nextList = [newItem, ...existing.map((a) => ({ ...a, isDefault: false }))];
+    }
+
+    cloudPullEpochRef.current += 1;
+    const nextBook: CustomerAddressBook = { ...customerAddresses, [cleanPhone]: nextList };
+    setCustomerAddresses(nextBook);
+    setStructuredAddress(cleanedStruct);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      nextBook
+    );
+    if (!silentToast) {
+      showToast(t.addressSavedMsg, 'success');
+    }
+    return nextBook;
+  };
+
+  const handleDeleteSavedAddress = (addressId: string) => {
+    if (!user?.phone) return;
+    const cleanPhone = user.phone.trim();
+    const existing = Array.isArray(customerAddresses[cleanPhone])
+      ? customerAddresses[cleanPhone]
+      : [];
+    const nextList = existing.filter((a) => a.id !== addressId);
+    cloudPullEpochRef.current += 1;
+    const nextBook: CustomerAddressBook = { ...customerAddresses, [cleanPhone]: nextList };
+    setCustomerAddresses(nextBook);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      nextBook
+    );
+    showToast(t.addressDeletedMsg, 'info');
+  };
+
+  const handleSelectSavedAddress = (addr: SavedCustomerAddress) => {
+    setStructuredAddress({
+      contactName: addr.contactName,
+      contactPhone: addr.contactPhone,
+      house: addr.house,
+      street: addr.street,
+      landmark: addr.landmark,
+      city: addr.city,
+      state: addr.state,
+      pincode: addr.pincode,
+    });
+  };
+
   const handlePlaceOrder = async (payload: {
-    paymentMode: 'UPI' | 'COD';
+    paymentMode: 'RAZORPAY' | 'UPI' | 'COD';
     utrRef: string;
     fullAddress: string;
     subtotal: number;
@@ -947,8 +1377,17 @@ export default function App() {
     total: number;
   }): Promise<boolean> => {
     if (!user) return false;
+
+    // Verify stock one more time before committing order
+    const stockCheck = await handleValidateLiveStock(cart);
+    if (!stockCheck.ok) {
+      showToast(stockCheck.message || 'Stock unavailable', 'error');
+      return false;
+    }
+
     const now = new Date().toISOString();
     const orderId = 'ZIV-' + Date.now().toString().slice(-6);
+    const initialStatus: OrderStatus = payload.paymentMode === 'RAZORPAY' ? 'Confirmed' : 'Pending';
 
     const newOrder: OrderRecord = {
       id: orderId,
@@ -962,18 +1401,25 @@ export default function App() {
       total: payload.total,
       payment_mode: payload.paymentMode,
       utr_ref: payload.utrRef,
-      status: 'Pending',
+      status: initialStatus,
       cancel_reason: '',
       return_reason: '',
       created_at: now,
     };
 
     cloudPullEpochRef.current += 1;
-    // Deduct stock cleanly
-    const updatedProducts = products.map((p) => {
+    const baseProducts = stockCheck.latestProducts || products;
+    const changedProducts: Product[] = [];
+    const updatedProducts = baseProducts.map((p) => {
       const inCart = cart.find((c) => c.id === p.id);
       if (!inCart) return p;
-      return { ...p, stock: Math.max(0, Number(p.stock) - inCart.qty) };
+      const nextProd = { ...p, stock: Math.max(0, Number(p.stock) - inCart.qty) };
+      changedProducts.push(nextProd);
+      pendingSavedProductsRef.current.set(nextProd.id, {
+        product: nextProd,
+        expiresAt: Date.now() + 25_000,
+      });
+      return nextProd;
     });
 
     setProducts(updatedProducts);
@@ -981,6 +1427,10 @@ export default function App() {
     setCart([]);
     setAppliedCoupon(null);
     setCartOpen(false);
+
+    // Save address automatically for returning checkout convenience & cross-device sync
+    const nextAddressBook = saveAddressForPhone(user.phone, structuredAddress, true);
+
     setCustomerModalOpen(true);
     trackMetaEvent('Purchase', {
       content_ids: newOrder.items.map((c) => c.id),
@@ -1000,10 +1450,29 @@ export default function App() {
           .from('zivora_orders')
           .insert(toDbOrder(newOrder));
         if (ordErr) throw ordErr;
-        const { error: prodErr } = await sbClientRef.current
-          .from('zivora_products')
-          .upsert(updatedProducts);
-        if (prodErr) throw prodErr;
+        if (changedProducts.length > 0) {
+          const stockResults = await Promise.all(
+            changedProducts.map((cp) =>
+              sbClientRef.current!
+                .from('zivora_products')
+                .update({ stock: cp.stock })
+                .eq('id', cp.id)
+            )
+          );
+          const failedStock = stockResults.find((r) => r.error);
+          if (failedStock?.error) throw failedStock.error;
+        }
+        await syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          nextAddressBook
+        );
       } catch (err) {
         const msg = extractSupabaseError(err);
         setCloudError(msg);
@@ -1569,6 +2038,34 @@ export default function App() {
     return true;
   };
 
+  const handleQuickRestock = async (productId: string, newStock: number): Promise<boolean> => {
+    const cleanStock = Math.max(0, Math.round(Number(newStock) || 0));
+    const target = products.find((p) => p.id === productId);
+    if (!target) return false;
+    cloudPullEpochRef.current += 1;
+    const updatedProd: Product = { ...target, stock: cleanStock };
+    pendingSavedProductsRef.current.set(productId, {
+      product: updatedProd,
+      expiresAt: Date.now() + 25_000,
+    });
+    setProducts((prev) => prev.map((p) => (p.id === productId ? updatedProd : p)));
+    if (sbClientRef.current) {
+      try {
+        const { error } = await sbClientRef.current
+          .from('zivora_products')
+          .upsert(updatedProd);
+        if (error) throw error;
+      } catch (err) {
+        const msg = extractSupabaseError(err);
+        setCloudError(msg);
+        showToast(`Restock sync failed: ${msg}`, 'error');
+        return false;
+      }
+    }
+    showToast(`Restocked "${updatedProd.title}" → ${cleanStock} units`, 'success');
+    return true;
+  };
+
   const handleDeleteProduct = async (productId: string) => {
     cloudPullEpochRef.current += 1;
     pendingSavedProductsRef.current.delete(productId);
@@ -1590,6 +2087,67 @@ export default function App() {
         showToast(`Cloud sync failed: ${msg}`, 'error');
       }
     }
+  };
+
+  const handleUploadImageToCloud = async (
+    file: File,
+    folder = 'products',
+    maxDim = 900
+  ): Promise<{
+    url: string;
+    viaCloud: boolean;
+    bucketSetupNeeded?: boolean;
+    errorMsg?: string;
+  }> => {
+    const compressed = await compressImageToBlob(file, maxDim, 0.8);
+    const client = sbClientRef.current;
+
+    if (client && compressed?.blob) {
+      const safeFolder = folder.replace(/[^a-z0-9_-]/gi, '').toLowerCase() || 'products';
+      const filePath = `${safeFolder}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${compressed.ext}`;
+      try {
+        const { error: upErr } = await client.storage
+          .from('zivokam-media')
+          .upload(filePath, compressed.blob, {
+            contentType: compressed.mime,
+            cacheControl: '31536000',
+            upsert: false,
+          });
+        if (upErr) throw upErr;
+
+        const { data: pubData } = client.storage
+          .from('zivokam-media')
+          .getPublicUrl(filePath);
+        if (pubData?.publicUrl) {
+          return { url: pubData.publicUrl, viaCloud: true };
+        }
+      } catch (err) {
+        const msg = extractSupabaseError(err);
+        const lower = msg.toLowerCase();
+        const needsBucketSql =
+          lower.includes('bucket') ||
+          lower.includes('not found') ||
+          lower.includes('row-level security') ||
+          lower.includes('policy') ||
+          lower.includes('403') ||
+          lower.includes('404') ||
+          lower.includes('unauthorized');
+        const fallback = await compressProductPhotoToDataUrl(file, maxDim);
+        return {
+          url: fallback,
+          viaCloud: false,
+          bucketSetupNeeded: needsBucketSql,
+          errorMsg: msg,
+        };
+      }
+    }
+
+    const fallback = await compressProductPhotoToDataUrl(file, maxDim);
+    return {
+      url: fallback,
+      viaCloud: false,
+      errorMsg: client ? undefined : 'Supabase not connected',
+    };
   };
 
   /* =========================
@@ -1697,6 +2255,7 @@ export default function App() {
           returnRequests={returnRequests}
           tickets={tickets}
           visitedCustomers={visitedCustomers}
+          stockNotifyRequests={stockNotifyRequests}
           supabaseUrl={supabaseUrl}
           supabaseKey={supabaseKey}
           cloudConnected={cloudConnected}
@@ -1757,12 +2316,18 @@ export default function App() {
             syncStoreStateToCloud(nextCats);
           }}
           onSaveProduct={handleSaveProduct}
+          onQuickRestock={handleQuickRestock}
+          onClearStockNotify={handleClearStockNotify}
           onDeleteProduct={handleDeleteProduct}
           onAddCoupon={(coupon) => {
-            const next = [coupon, ...coupons];
+            const cleanCode = coupon.code.trim().toUpperCase();
+            const next = [
+              { ...coupon, code: cleanCode },
+              ...coupons.filter((c) => c.code.trim().toUpperCase() !== cleanCode),
+            ];
             setCoupons(next);
             syncStoreStateToCloud(categories, next);
-            showToast(`Coupon ${coupon.code} added`, 'success');
+            showToast(`Coupon ${cleanCode} added`, 'success');
           }}
           onToggleCoupon={(code) => {
             const next = coupons.map((c) =>
@@ -1885,6 +2450,7 @@ export default function App() {
             }
             await pullFromCloudWithClient(sbClientRef.current, false);
           }}
+          onUploadMedia={handleUploadImageToCloud}
           onToast={showToast}
         />
         <InvoiceModal
@@ -1904,19 +2470,25 @@ export default function App() {
       {toastOverlay}
 
       {/* Top Announcement Ticker */}
-      <div className="bg-slate-900 text-amber-300 text-xs font-semibold py-2 tracking-wide border-b border-slate-800 marquee-wrap">
+      <div
+        className="text-xs font-semibold py-2 tracking-wide border-b border-slate-800 marquee-wrap"
+        style={{
+          backgroundColor: displaySettings.announcementBgColor || '#0f172a',
+          color: displaySettings.announcementTextColor || '#fcd34d',
+        }}
+      >
         <div className="animate-marquee">
           <div className="flex items-center gap-10 pr-10 shrink-0">
-            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
-            <span aria-hidden="true" className="text-amber-500/60">•</span>
-            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
-            <span aria-hidden="true" className="text-amber-500/60">•</span>
+            <RichHighlightText text={displaySettings.announcement} className="whitespace-nowrap" />
+            <span aria-hidden="true" className="opacity-50">•</span>
+            <RichHighlightText text={displaySettings.announcement} className="whitespace-nowrap" />
+            <span aria-hidden="true" className="opacity-50">•</span>
           </div>
           <div className="flex items-center gap-10 pr-10 shrink-0" aria-hidden="true">
-            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
-            <span className="text-amber-500/60">•</span>
-            <span className="whitespace-nowrap">{displaySettings.announcement}</span>
-            <span className="text-amber-500/60">•</span>
+            <RichHighlightText text={displaySettings.announcement} className="whitespace-nowrap" />
+            <span className="opacity-50">•</span>
+            <RichHighlightText text={displaySettings.announcement} className="whitespace-nowrap" />
+            <span className="opacity-50">•</span>
           </div>
         </div>
       </div>
@@ -2061,11 +2633,11 @@ export default function App() {
             >
               {t.allCatalogs}
             </button>
-            {categories.map((cat) => {
+            {categories.map((cat, idx) => {
               const active = activeCategory === cat.name;
               return (
                 <button
-                  key={cat.id}
+                  key={`${cat.id}-${idx}`}
                   type="button"
                   onClick={() => {
                     setActiveCategory(cat.name);
@@ -2108,9 +2680,9 @@ export default function App() {
               >
                 {t.all}
               </button>
-              {activeCategoryObj.subcategories.map((sub) => (
+              {activeCategoryObj.subcategories.map((sub, idx) => (
                 <button
-                  key={sub}
+                  key={`${sub}-${idx}`}
                   type="button"
                   onClick={() => setActiveSubcategory(sub)}
                   className={`px-3 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 border transition ${
@@ -2127,16 +2699,42 @@ export default function App() {
         )}
       </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-8">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Highlighted Promo / New Offer Strip */}
+        {displaySettings.promoBannerText?.trim() && (
+          <div className="px-4 py-2.5 rounded-2xl bg-slate-900 text-white border border-slate-800 shadow-sm text-center text-xs sm:text-sm font-medium">
+            <RichHighlightText text={displaySettings.promoBannerText} />
+          </div>
+        )}
+
         {/* Hero Banner */}
-        <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 text-white shadow-xl border border-slate-800">
-          <div
-            className="absolute inset-0 opacity-20 pointer-events-none"
-            style={{
-              backgroundImage:
-                'radial-gradient(circle at 80% 20%, var(--brand-color), transparent 55%)',
-            }}
-          />
+        <section
+          className="relative overflow-hidden rounded-3xl text-white shadow-xl border border-slate-800"
+          style={{
+            backgroundColor: displaySettings.heroBgColor || '#0f172a',
+            backgroundImage: displaySettings.heroBgImg?.trim()
+              ? undefined
+              : `linear-gradient(135deg, ${displaySettings.heroBgColor || '#0f172a'} 0%, #1e293b 55%, ${displaySettings.heroBgColor || '#0f172a'} 100%)`,
+          }}
+        >
+          {displaySettings.heroBgImg?.trim() ? (
+            <>
+              <img
+                src={displaySettings.heroBgImg.trim()}
+                alt={displaySettings.storeName}
+                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-900/70 to-slate-950/50 pointer-events-none" />
+            </>
+          ) : (
+            <div
+              className="absolute inset-0 opacity-25 pointer-events-none"
+              style={{
+                backgroundImage:
+                  'radial-gradient(circle at 80% 20%, var(--brand-color), transparent 55%)',
+              }}
+            />
+          )}
           <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-10">
             <div className={`${displaySettings.heroImg ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-bold">
@@ -2235,13 +2833,13 @@ export default function App() {
             </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
-            {categories.map((cat) => {
+            {categories.map((cat, idx) => {
               const count = products.filter((p) => p.main_category === cat.name).length;
               const active = activeCategory === cat.name;
               const displayName = localizeCategoryName(cat.name, lang);
               return (
                 <button
-                  key={cat.id}
+                  key={`${cat.id}-${idx}`}
                   type="button"
                   onClick={() => {
                     setActiveCategory(cat.name);
@@ -2399,7 +2997,7 @@ export default function App() {
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
-              {filteredProducts.map((p) => {
+              {filteredProducts.map((p, idx) => {
                 const disc =
                   p.mrp > p.price
                     ? Math.max(0, Math.round(((p.mrp - p.price) / p.mrp) * 100))
@@ -2407,7 +3005,7 @@ export default function App() {
                 const soldOut = Number(p.stock) <= 0;
                 return (
                   <article
-                    key={p.id}
+                    key={`${p.id}-${idx}`}
                     className="group bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:shadow-lg transition-all duration-200 flex flex-col justify-between"
                   >
                     <div
@@ -2525,29 +3123,63 @@ export default function App() {
                           {p.mrp > p.price && (
                             <span className="text-xs text-slate-400 line-through">₹{p.mrp}</span>
                           )}
-                          <span className="ml-auto text-[10px] font-semibold text-slate-400">
-                            {p.stock} {t.leftSuffix}
+                          <span
+                            className={`ml-auto text-[10px] font-bold ${
+                              soldOut
+                                ? 'text-rose-600'
+                                : Number(p.stock) <= 5
+                                ? 'text-amber-600'
+                                : 'text-slate-400'
+                            }`}
+                          >
+                            {soldOut
+                              ? t.outOfStock
+                              : Number(p.stock) <= 5
+                              ? `${lang === 'hi' ? 'सिर्फ' : 'Only'} ${p.stock} ${t.leftSuffix}`
+                              : `${p.stock} ${t.leftSuffix}`}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-1.5">
+                        {soldOut ? (
                           <button
                             type="button"
-                            disabled={soldOut}
-                            onClick={() => handleAddToCart(p.id, 1, false)}
-                            className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
+                            onClick={() => handleTriggerNotifyMe(p)}
+                            className={`w-full py-2 px-2.5 rounded-xl text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                              hasCustomerRequestedNotify(p.id)
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : 'bg-slate-900 hover:bg-slate-800 text-white'
+                            }`}
                           >
-                            {t.addBtn}
+                            {hasCustomerRequestedNotify(p.id) ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                <span>{t.notifyMeSavedBtn}</span>
+                              </>
+                            ) : (
+                              <>
+                                <BellRing className="w-3.5 h-3.5 text-amber-400" />
+                                <span>{t.notifyMeBtn}</span>
+                              </>
+                            )}
                           </button>
-                          <button
-                            type="button"
-                            disabled={soldOut}
-                            onClick={() => handleAddToCart(p.id, 1, true)}
-                            className="flex-1 py-2 px-2.5 rounded-xl bg-brand disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
-                          >
-                            {t.buyNow}
-                          </button>
-                        </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleAddToCart(p.id, 1, false)}
+                              className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
+                            >
+                              {t.addBtn}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAddToCart(p.id, 1, true)}
+                              className="flex-1 py-2 px-2.5 rounded-xl bg-brand text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
+                            >
+                              {t.buyNow}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </article>
@@ -2787,8 +3419,15 @@ export default function App() {
       {/* Modals & Drawers */}
       <ProductDetailModal
         product={selectedProduct}
+        allProducts={products}
         settings={displaySettings}
         lang={lang}
+        isNotified={selectedProduct ? hasCustomerRequestedNotify(selectedProduct.id) : false}
+        notifyCount={
+          selectedProduct ? (stockNotifyRequests[selectedProduct.id]?.length || 0) : 0
+        }
+        onRequestNotify={handleTriggerNotifyMe}
+        onSelectProduct={(p) => setSelectedProduct(p)}
         onClose={() => setSelectedProduct(null)}
         onAddToCart={handleAddToCart}
         onSubmitReview={handleRateProduct}
@@ -2798,8 +3437,10 @@ export default function App() {
       <CartDrawer
         open={cartOpen}
         cart={cart}
+        products={products}
         user={user}
         address={structuredAddress}
+        savedAddresses={activeUserSavedAddresses}
         coupons={coupons}
         appliedCoupon={appliedCoupon}
         settings={displaySettings}
@@ -2811,7 +3452,15 @@ export default function App() {
           setCustomerModalOpen(true);
         }}
         onUpdateAddress={setStructuredAddress}
+        onSelectSavedAddress={handleSelectSavedAddress}
+        onSaveAddress={(addr) => {
+          if (user?.phone) {
+            saveAddressForPhone(user.phone, addr);
+          }
+        }}
+        onDeleteAddress={handleDeleteSavedAddress}
         onApplyCoupon={setAppliedCoupon}
+        onValidateLiveStock={handleValidateLiveStock}
         onPlaceOrder={handlePlaceOrder}
         onToast={showToast}
       />
@@ -2826,14 +3475,43 @@ export default function App() {
         tickets={tickets}
         returnRequests={returnRequests}
         lifecycleConfig={displayLifecycle}
+        savedAddresses={activeUserSavedAddresses}
+        onSaveAddress={(addr) => {
+          if (user?.phone) {
+            saveAddressForPhone(user.phone, addr);
+          }
+        }}
+        onDeleteAddress={handleDeleteSavedAddress}
+        onSelectSavedAddress={handleSelectSavedAddress}
         onClose={() => setCustomerModalOpen(false)}
         onLogin={(u) => {
           setUser(u);
           recordCustomerVisit(u);
+          const existingSaved = getSavedAddressesForPhone(u.phone);
+          if (existingSaved.length > 0) {
+            const def = existingSaved.find((a) => a.isDefault) || existingSaved[0];
+            setStructuredAddress({
+              contactName: def.contactName,
+              contactPhone: def.contactPhone,
+              house: def.house,
+              street: def.street,
+              landmark: def.landmark,
+              city: def.city,
+              state: def.state,
+              pincode: def.pincode,
+            });
+          } else {
+            setStructuredAddress({
+              ...EMPTY_STRUCTURED_ADDRESS,
+              contactName: u.name,
+              contactPhone: u.phone,
+            });
+          }
           showToast(lang === 'hi' ? `स्वागत है, ${u.name}!` : `Welcome, ${u.name}!`, 'success');
         }}
         onLogout={() => {
           setUser(null);
+          setStructuredAddress(EMPTY_STRUCTURED_ADDRESS);
           showToast(
             lang === 'hi' ? 'सफलतापूर्वक लॉगआउट हो गया' : 'Logged out successfully',
             'info'
@@ -2844,6 +3522,10 @@ export default function App() {
         onRaiseTicket={handleRaiseTicket}
         onSubmitReturnProof={handleSubmitReturnProof}
         onRateProduct={handleRateProduct}
+        onOpenProduct={(prod) => {
+          setCustomerModalOpen(false);
+          setSelectedProduct(prod);
+        }}
         onToast={showToast}
       />
 
@@ -2888,6 +3570,116 @@ export default function App() {
         }}
         onToast={showToast}
       />
+
+      {notifyPromptProduct && (
+        <div
+          className="fixed inset-0 z-[75] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNotifyPromptProduct(null);
+          }}
+        >
+          <div className="bg-white rounded-2xl max-w-sm w-full overflow-hidden shadow-2xl border border-slate-200 animate-modal">
+            <div className="px-4 py-3.5 bg-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BellRing className="w-4 h-4 text-amber-400" />
+                <h3 className="font-bold text-sm">{t.notifyMeModalTitle}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNotifyPromptProduct(null)}
+                aria-label="Close notify dialog"
+                className="p-1 rounded-lg hover:bg-white/10 text-slate-300"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-2.5">
+                <SafeImage
+                  src={notifyPromptProduct.images?.[0]}
+                  alt={notifyPromptProduct.title}
+                  className="w-11 h-11 rounded-lg object-contain bg-white border border-slate-200 p-0.5 shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {notifyPromptProduct.title}
+                  </p>
+                  <p className="text-[11px] font-bold text-rose-600">{t.outOfStock}</p>
+                </div>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">{t.notifyMeModalHint}</p>
+              <div className="space-y-2.5">
+                <input
+                  type="text"
+                  value={notifyGuestName}
+                  onChange={(e) => setNotifyGuestName(e.target.value)}
+                  placeholder={t.enterFullName}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
+                />
+                <input
+                  type="tel"
+                  maxLength={10}
+                  value={notifyGuestPhone}
+                  onChange={(e) => setNotifyGuestPhone(e.target.value.replace(/[^0-9]/g, ''))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const cleanName = notifyGuestName.trim();
+                      const cleanPhone = notifyGuestPhone.trim();
+                      if (!cleanName || !/^\d{10}$/.test(cleanPhone)) {
+                        showToast(
+                          lang === 'hi'
+                            ? 'कृपया नाम और 10-अंकों का मोबाइल नंबर लिखें'
+                            : 'Please enter your Name & 10-digit Mobile Number',
+                          'error'
+                        );
+                        return;
+                      }
+                      const nextUser = { name: cleanName, phone: cleanPhone };
+                      setUser(nextUser);
+                      recordCustomerVisit(nextUser);
+                      submitStockNotify(notifyPromptProduct, cleanName, cleanPhone);
+                      setNotifyPromptProduct(null);
+                    }
+                  }}
+                  placeholder={t.mobile10Digit}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanName = notifyGuestName.trim();
+                  const cleanPhone = notifyGuestPhone.trim();
+                  if (!cleanName) {
+                    showToast(
+                      lang === 'hi' ? 'कृपया अपना नाम लिखें' : 'Please enter your Name',
+                      'error'
+                    );
+                    return;
+                  }
+                  if (!/^\d{10}$/.test(cleanPhone)) {
+                    showToast(
+                      lang === 'hi'
+                        ? 'कृपया सही 10-अंकों का मोबाइल नंबर दर्ज करें'
+                        : 'Please enter a valid 10-digit Mobile Number',
+                      'error'
+                    );
+                    return;
+                  }
+                  const nextUser = { name: cleanName, phone: cleanPhone };
+                  setUser(nextUser);
+                  recordCustomerVisit(nextUser);
+                  submitStockNotify(notifyPromptProduct, cleanName, cleanPhone);
+                  setNotifyPromptProduct(null);
+                }}
+                className="w-full py-2.5 rounded-xl bg-brand text-white text-sm font-bold hover:opacity-95 transition"
+              >
+                {t.notifyMeSubmitBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

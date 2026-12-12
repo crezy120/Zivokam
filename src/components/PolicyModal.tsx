@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { FileText, Mail, MapPin, Phone, RotateCcw, ShieldCheck, Truck, X } from 'lucide-react';
+import { DEFAULT_PRIVACY_POLICY, DEFAULT_TERMS_POLICY } from '../data/defaults';
 import { StoreSettings } from '../types/store';
 import { AppLang } from '../utils/i18n';
 
@@ -142,71 +143,30 @@ export const PolicyModal: React.FC<PolicyModalProps> = ({
           )}
 
           {showSection('privacy') && (
-            <section className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 space-y-2">
+            <section className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 space-y-2.5">
               <h4 className="font-extrabold text-sm flex items-center gap-2 text-slate-900">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>{isHi ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}</span>
+                <span>
+                  {storeName} — {isHi ? 'गोपनीयता नीति (Privacy Policy)' : 'Privacy Policy'}
+                </span>
               </h4>
-              <p>
-                {isHi
-                  ? `${storeName} आपकी व्यक्तिगत जानकारी की सुरक्षा के लिए प्रतिबद्ध है। हम केवल आपका नाम, मोबाइल नंबर, डिलीवरी पता और ऑर्डर विवरण एकत्र करते हैं ताकि आपका ऑर्डर समय पर डिलीवर किया जा सके और ग्राहक सहायता दी जा सके।`
-                  : `${storeName} respects your privacy and is committed to protecting your personal data. We only collect your name, mobile number, delivery address, and order details strictly for order processing, courier delivery, invoicing, and customer support.`}
-              </p>
-              <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-600">
-                <li>
-                  {isHi
-                    ? 'हम किसी भी थर्ड-पार्टी मार्केटिंग कंपनी को आपका मोबाइल नंबर या पता नहीं बेचते या साझा नहीं करते।'
-                    : 'We never sell, rent, or trade your personal contact information to third parties. Data is shared solely with logistics partners to deliver your orders.'}
-                </li>
-                <li>
-                  {isHi
-                    ? 'ऑनलाइन भुगतान सुरक्षित पेमेंट चैनल्स और एन्क्रिप्टेड कनेक्शन (HTTPS) के माध्यम से प्रोसेस किए जाते हैं। हम आपके UPI PIN या कार्ड की गोपनीय जानकारी सेव नहीं करते।'
-                    : 'All online payments are processed over secure HTTPS channels. We do not store sensitive card credentials or UPI PINs.'}
-                </li>
-                <li>
-                  {isHi
-                    ? `डेटा से जुड़े किसी भी प्रश्न या जानकारी हटाने के लिए ${supportEmail} पर संपर्क करें।`
-                    : `For any privacy or data-deletion requests, contact us at ${supportEmail} or ${supportPhone}.`}
-                </li>
-              </ul>
+              <div className="text-[11.5px] leading-relaxed text-slate-700 whitespace-pre-line">
+                {settings.privacyPolicy?.trim() || DEFAULT_PRIVACY_POLICY}
+              </div>
             </section>
           )}
 
           {showSection('terms') && (
-            <section className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 space-y-2">
+            <section className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 space-y-2.5">
               <h4 className="font-extrabold text-sm flex items-center gap-2 text-slate-900">
                 <FileText className="w-4 h-4 text-brand shrink-0" />
                 <span>
-                  {isHi ? 'नियम और शर्तें (Terms & Conditions)' : 'Terms & Conditions'}
+                  {storeName} — {isHi ? 'नियम और शर्तें (Terms & Conditions)' : 'Terms & Conditions'}
                 </span>
               </h4>
-              <p>
-                {isHi
-                  ? `${storeName} वेबसाइट का उपयोग करके और ऑर्डर देकर आप निम्नलिखित शर्तों से सहमत होते हैं:`
-                  : `By accessing and placing an order with ${storeName}, you agree to the following terms and conditions:`}
-              </p>
-              <ul className="list-disc pl-4 space-y-1 text-[11px] text-slate-600">
-                <li>
-                  {isHi
-                    ? 'प्रोडक्ट कीमतें भारतीय रुपये (INR) में दर्शाई गई हैं और स्टॉक उपलब्धता के आधार पर बदल सकती हैं।'
-                    : 'All product prices are listed in Indian Rupees (INR) and are subject to stock availability.'}
-                </li>
-                <li>
-                  {isHi
-                    ? 'संदिग्ध, फर्जी या गलत पते वाले ऑर्डर को रद्द करने का अधिकार स्टोर प्रशासन के पास सुरक्षित है।'
-                    : `${storeName} reserves the right to cancel orders with incomplete addresses, unverified payment references, or suspected fraudulent activity.`}
-                </li>
-                <li>
-                  {isHi
-                    ? 'स्क्रीन सेटिंग्स के अनुसार प्रोडक्ट के रंग में हल्का अंतर हो सकता है। क्षतिग्रस्त या गलत प्रोडक्ट के लिए 360° अनबॉक्सिंग वीडियो अनिवार्य है।'
-                    : 'Minor color variations may occur due to display lighting. A 360° parcel opening video is required to verify transit damage or wrong-item claims.'}
-                </li>
-                <li>
-                  {isHi
-                    ? 'सभी विवाद भारतीय कानून के अंतर्गत निपटाए जाएंगे।'
-                    : 'All transactions and disputes are governed by the laws of India.'}
-                </li>
-              </ul>
+              <div className="text-[11.5px] leading-relaxed text-slate-700 whitespace-pre-line">
+                {settings.termsPolicy?.trim() || DEFAULT_TERMS_POLICY}
+              </div>
             </section>
           )}
 

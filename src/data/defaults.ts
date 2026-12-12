@@ -127,18 +127,67 @@ export const INITIAL_PRODUCTS: Product[] = [
   },
 ];
 
+export const DEFAULT_PRIVACY_POLICY = `1. Information We Collect
+We collect only the essential details needed to process and deliver your order: your full name, mobile number, shipping & billing address, email (if provided), order history, and basic device/browser session data.
+
+2. How We Use Your Data
+Your details are used strictly to confirm orders, verify Cash-on-Delivery (COD) requests, coordinate courier delivery and live tracking, process refunds/replacements, and assist you with customer support.
+
+3. Payment Security
+All online payments (UPI, Cards, NetBanking) are processed over encrypted HTTPS connections via authorized payment gateways. We never store your UPI PIN, ATM PIN, CVV, or full card credentials on our servers.
+
+4. Cookies & Local Browser Storage
+We use essential local storage solely to remember your cart items, preferred language (English/Hindi), and active customer session for faster checkout.
+
+5. Data Sharing & Third Parties
+We never sell, rent, or trade your phone number or personal information to marketing agencies. Necessary delivery info (name, phone, address) is shared strictly with verified logistics/courier and payment partners to fulfill your order.
+
+6. Data Retention, Deletion & Grievance Redressal
+You may request correction or deletion of your personal data at any time by contacting our Customer Support / Grievance Desk using the email or phone number listed in the Contact Us section.`;
+
+export const DEFAULT_TERMS_POLICY = `1. Acceptance of Terms & Eligibility
+By browsing this website or placing an order, you agree to be bound by these Terms & Conditions. Customers must provide an accurate Indian delivery address and an active mobile number for order verification.
+
+2. Pricing, Wholesale Rates & Stock Availability
+All product prices are listed in Indian Rupees (INR) and are subject to stock availability. In the rare event of a technical pricing or inventory error, the store reserves the right to cancel the affected order and issue a full refund for any prepaid amount.
+
+3. Order Acceptance, COD & Anti-Fraud Verification
+Orders may undergo automated or manual phone/WhatsApp verification before dispatch. We reserve the right to cancel or hold orders with incomplete addresses, unreachable numbers, suspicious bulk COD behavior, or unverified payment/UTR references.
+
+4. Shipping & Delivery Timelines
+Confirmed orders are normally dispatched within 24–48 working hours and delivered within 3–6 working days across India. Courier delays caused by weather, regional restrictions, festivals, or remote pincodes are outside direct store control, though our support team actively assists with tracking.
+
+5. Cancellations, 7-Day Returns & 360° Unboxing Video Rule
+Orders can be cancelled directly from "My Orders" prior to dispatch. Damaged, defective, or wrong items are eligible for replacement/return within 7 days of delivery only with an unedited 360° continuous parcel-opening video clearly showing the shipping label and defect. Approved refunds on prepaid orders are processed within 5–7 working days to the original payment method.
+
+6. Product Accuracy & Display Variance
+Minor variations in color shade, packaging design, or finish may occur due to studio lighting and mobile screen settings.
+
+7. Intellectual Property & Fair Usage
+All brand assets, logos, product catalogs, and store content are proprietary. Unauthorized scraping, impersonation, or abusive order behavior may lead to account restriction.
+
+8. Limitation of Liability & Governing Law
+In any claim, store liability is strictly limited to the net invoice value of the purchased product. All disputes are governed by the laws of India.`;
+
 export const INITIAL_SETTINGS: StoreSettings = {
   storeName: 'ZIVOKAM',
   storeTagline: "India's ₹9 Wholesale & Retail Mart",
   logoUrl: '',
   brandColor: '#ea580c',
-  announcement: 'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on ₹299+',
+  announcement:
+    'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! Use Code [c=#4ade80]**ZIVOKAM10**[/c] for Instant Discount!',
+  announcementBgColor: '#0f172a',
+  announcementTextColor: '#fcd34d',
+  promoBannerText:
+    '🔥 NEW OFFER: Apply Promo Code [c=#fde047]**ZIVOKAM10**[/c] (₹10 OFF) or [c=#4ade80]**BULK50**[/c] (₹50 OFF on ₹399+) at Checkout!',
   heroBadge: "India's #1 Budget Wholesale Store",
   heroTitle: 'Everything at Wholesale Rates — Starting at ₹9!',
   heroSubtitle:
     'Direct factory prices on Home & Kitchen utilities, Fashion, Beauty Care & Organizers. Single piece or bulk orders — both at wholesale rates!',
   heroCta: 'Explore Under ₹49',
   heroImg: '',
+  heroBgImg: '',
+  heroBgColor: '#0f172a',
   catalogHeading: 'All Wholesale & ₹9 Deals',
   trust1: 'Starts at ₹9 Only',
   trust2: 'Pan-India Fast Delivery',
@@ -160,6 +209,8 @@ export const INITIAL_SETTINGS: StoreSettings = {
     '7-Day Easy Replacement for damaged, defective, or wrong products delivered. A 360° parcel opening video is required for replacement claims.',
   shippingPolicy:
     'Orders are dispatched within 24–48 working hours and typically delivered in 3–6 working days across India.',
+  privacyPolicy: DEFAULT_PRIVACY_POLICY,
+  termsPolicy: DEFAULT_TERMS_POLICY,
   phone: '+91 98765 43210',
   whatsappNumber: '',
   email: 'support@zivokam.in',
@@ -307,3 +358,28 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 NOTIFY pgrst, 'reload schema';`;
+
+export const STORAGE_BUCKET_SQL = `INSERT INTO storage.buckets (id, name, public)
+VALUES ('zivokam-media', 'zivokam-media', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public Read Zivokam Media" ON storage.objects;
+CREATE POLICY "Public Read Zivokam Media" ON storage.objects
+FOR SELECT USING (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Upload Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Upload Zivokam Media" ON storage.objects
+FOR INSERT WITH CHECK (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Update Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Update Zivokam Media" ON storage.objects
+FOR UPDATE USING (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Delete Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Delete Zivokam Media" ON storage.objects
+FOR DELETE USING (bucket_id = 'zivokam-media');`;
+
+export const SUPABASE_FULL_WITH_STORAGE_SQL = `${SUPABASE_SQL_SCHEMA.replace(
+  "\n\nNOTIFY pgrst, 'reload schema';",
+  ''
+)}\n\n${STORAGE_BUCKET_SQL}\n\nNOTIFY pgrst, 'reload schema';`;

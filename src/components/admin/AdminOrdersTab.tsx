@@ -459,9 +459,9 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredOrders.map((o) => (
+          {filteredOrders.map((o, idx) => (
             <div
-              key={o.id}
+              key={`${o.id}-${idx}`}
               className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3 text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">

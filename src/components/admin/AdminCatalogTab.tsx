@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { Category, Product } from '../../types/store';
+import { BellRing, ChevronDown, ChevronUp, Copy, Link2, MessageCircle, Trash2 } from 'lucide-react';
+import { Category, Product, StockNotifyMap } from '../../types/store';
+import { STORAGE_BUCKET_SQL } from '../../data/defaults';
 import {
   compressProductPhotoToDataUrl,
+  copyTextToClipboard,
   decodeProductSpec,
   encodeProductSpec,
+  formatDateIN,
   normalizeImageList,
   parseProductImageUrls,
   resizeIconFileToDataUrl,
@@ -51,6 +55,18 @@ const CATEGORY_EMOJI_PRESETS = [
 interface AdminCatalogTabProps {
   categories: Category[];
   products: Product[];
+  stockNotifyRequests?: StockNotifyMap;
+  cloudConnected?: boolean;
+  onUploadMedia?: (
+    file: File,
+    folder?: string,
+    maxDim?: number
+  ) => Promise<{
+    url: string;
+    viaCloud: boolean;
+    bucketSetupNeeded?: boolean;
+    errorMsg?: string;
+  }>;
   onAddCategory: (name: string, emoji: string) => void;
   onUpdateCategoryEmoji: (catId: string, emoji: string) => void;
   onRemoveCategory: (catId: string) => void;
@@ -60,6 +76,8 @@ interface AdminCatalogTabProps {
     product: Omit<Product, 'id' | 'reviews'>,
     editId?: string
   ) => Promise<boolean> | boolean | void;
+  onQuickRestock?: (productId: string, newStock: number) => Promise<boolean> | void;
+  onClearStockNotify?: (productId: string) => void;
   onDeleteProduct: (productId: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -67,12 +85,17 @@ interface AdminCatalogTabProps {
 export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   categories,
   products,
+  stockNotifyRequests = {},
+  cloudConnected = false,
+  onUploadMedia,
   onAddCategory,
   onUpdateCategoryEmoji,
   onRemoveCategory,
   onAddSubcategory,
   onRemoveSubcategory,
   onSaveProduct,
+  onQuickRestock,
+  onClearStockNotify,
   onDeleteProduct,
   onToast,
 }) => {
@@ -94,6 +117,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [brokenDraftUrls, setBrokenDraftUrls] = useState<Record<string, boolean>>({});
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [showBucketSqlHelp, setShowBucketSqlHelp] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [spec1Label, setSpec1Label] = useState(DEFAULT_SPEC_LABELS.s1);
   const [material, setMaterial] = useState('');
@@ -105,6 +129,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [returnPolicy, setReturnPolicy] = useState('');
 
   const [prodFilter, setProdFilter] = useState('');
+  const [stockFilter, setStockFilter] = useState<'ALL' | 'OUT' | 'LOW' | 'DEMAND'>('ALL');
+  const [quickStockMap, setQuickStockMap] = useState<Record<string, string>>({});
+  const [expandedNotifyMap, setExpandedNotifyMap] = useState<Record<string, boolean>>({});
 
   const selectedMainCatObj = categories.find((c) => c.name === mainCat);
   const availableSubcats = selectedMainCatObj?.subcategories || [];
@@ -145,16 +172,44 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     if (!files.length) return;
     setUploadingPhotos(true);
     try {
-      const urls = await Promise.all(
-        files.map((f) => compressProductPhotoToDataUrl(f, 900))
-      );
-      const valid = urls.filter(Boolean);
-      if (!valid.length) {
+      let cloudLinkCount = 0;
+      let needsBucketSql = false;
+      const resolvedUrls: string[] = [];
+
+      for (const f of files) {
+        if (onUploadMedia) {
+          const res = await onUploadMedia(f, 'products', 900);
+          if (res.url) resolvedUrls.push(res.url);
+          if (res.viaCloud) cloudLinkCount += 1;
+          if (res.bucketSetupNeeded) needsBucketSql = true;
+        } else {
+          const dataUrl = await compressProductPhotoToDataUrl(f, 900);
+          if (dataUrl) resolvedUrls.push(dataUrl);
+        }
+      }
+
+      if (!resolvedUrls.length) {
         onToast('Photo read nahi ho payi — dubara try karein.', 'error');
         return;
       }
-      setGalleryImages((prev) => normalizeImageList([...prev, ...valid]));
-      onToast(`${valid.length} photo(s) compressed & added!`, 'success');
+
+      setGalleryImages((prev) => normalizeImageList([...prev, ...resolvedUrls]));
+
+      if (needsBucketSql) {
+        setShowBucketSqlHelp(true);
+        onToast(
+          'Storage Bucket SQL ek baar run karein (niche box me Copy button hai) — tab auto-link banega!',
+          'info'
+        );
+      } else if (cloudLinkCount > 0) {
+        setShowBucketSqlHelp(false);
+        onToast(
+          `${cloudLinkCount} photo(s) compressed & Supabase Auto-Link ready! (0 DB MB used)`,
+          'success'
+        );
+      } else {
+        onToast(`${resolvedUrls.length} photo(s) compressed & added!`, 'success');
+      }
     } finally {
       setUploadingPhotos(false);
     }
@@ -266,13 +321,27 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     }
   };
 
-  const filteredProducts = prodFilter.trim()
-    ? products.filter(
-        (p) =>
-          p.title.toLowerCase().includes(prodFilter.trim().toLowerCase()) ||
-          (p.main_category || '').toLowerCase().includes(prodFilter.trim().toLowerCase())
-      )
-    : products;
+  const outOfStockCount = products.filter((p) => Number(p.stock) <= 0).length;
+  const lowStockCount = products.filter((p) => Number(p.stock) > 0 && Number(p.stock) <= 5).length;
+  const demandProductCount = products.filter(
+    (p) => (stockNotifyRequests[p.id]?.length || 0) > 0
+  ).length;
+  const totalInterestedCustomers = products.reduce(
+    (sum, p) => sum + (stockNotifyRequests[p.id]?.length || 0),
+    0
+  );
+
+  const filteredProducts = products.filter((p) => {
+    if (stockFilter === 'OUT' && Number(p.stock) > 0) return false;
+    if (stockFilter === 'LOW' && (Number(p.stock) <= 0 || Number(p.stock) > 5)) return false;
+    if (stockFilter === 'DEMAND' && (stockNotifyRequests[p.id]?.length || 0) === 0) return false;
+    if (!prodFilter.trim()) return true;
+    const q = prodFilter.trim().toLowerCase();
+    return (
+      p.title.toLowerCase().includes(q) ||
+      (p.main_category || '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6">
@@ -332,8 +401,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               onChange={(e) => setSubParentName(e.target.value)}
               className="w-full px-3.5 py-2 text-xs sm:text-sm font-semibold border border-slate-300 rounded-xl bg-white outline-none focus:border-brand"
             >
-              {categories.map((c) => (
-                <option key={c.id} value={c.name}>
+              {categories.map((c, idx) => (
+                <option key={`${c.id}-${idx}`} value={c.name}>
                   {c.name}
                 </option>
               ))}
@@ -389,13 +458,26 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                   accept="image/*"
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
-                    if (!file) return;
-                    const dataUrl = await resizeIconFileToDataUrl(file, 96);
-                    if (dataUrl) {
-                      setNewCatEmoji(dataUrl);
-                      onToast('Category mini-icon ready!', 'success');
-                    }
                     e.target.value = '';
+                    if (!file) return;
+                    if (onUploadMedia) {
+                      const res = await onUploadMedia(file, 'icons', 180);
+                      if (res.url) {
+                        setNewCatEmoji(res.url);
+                        onToast(
+                          res.viaCloud
+                            ? 'Category icon uploaded as Supabase Link!'
+                            : 'Category mini-icon ready!',
+                          'success'
+                        );
+                      }
+                    } else {
+                      const dataUrl = await resizeIconFileToDataUrl(file, 96);
+                      if (dataUrl) {
+                        setNewCatEmoji(dataUrl);
+                        onToast('Category mini-icon ready!', 'success');
+                      }
+                    }
                   }}
                   className="hidden"
                 />
@@ -422,11 +504,11 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {categories.map((cat) => {
+          {categories.map((cat, idx) => {
             const isEditingIcon = editingCatIconId === cat.id;
             return (
               <div
-                key={cat.id}
+                key={`${cat.id}-${idx}`}
                 className="p-4 rounded-2xl border border-slate-200 bg-slate-50/50 space-y-3"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -474,13 +556,21 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           accept="image/*"
                           onChange={async (e) => {
                             const file = e.target.files?.[0];
-                            if (!file) return;
-                            const dataUrl = await resizeIconFileToDataUrl(file, 96);
-                            if (dataUrl) {
-                              onUpdateCategoryEmoji(cat.id, dataUrl);
-                              onToast(`Updated icon for "${cat.name}"`, 'success');
-                            }
                             e.target.value = '';
+                            if (!file) return;
+                            if (onUploadMedia) {
+                              const res = await onUploadMedia(file, 'icons', 180);
+                              if (res.url) {
+                                onUpdateCategoryEmoji(cat.id, res.url);
+                                onToast(`Updated icon for "${cat.name}"`, 'success');
+                              }
+                            } else {
+                              const dataUrl = await resizeIconFileToDataUrl(file, 96);
+                              if (dataUrl) {
+                                onUpdateCategoryEmoji(cat.id, dataUrl);
+                                onToast(`Updated icon for "${cat.name}"`, 'success');
+                              }
+                            }
                           }}
                           className="hidden"
                         />
@@ -511,9 +601,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                 {cat.subcategories.length === 0 ? (
                   <span className="text-[11px] text-slate-400 italic">No subcategories</span>
                 ) : (
-                  cat.subcategories.map((sub) => (
+                  cat.subcategories.map((sub, idx) => (
                     <span
-                      key={sub}
+                      key={`${sub}-${idx}`}
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700"
                     >
                       <span>{sub}</span>
@@ -570,8 +660,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               onChange={(e) => handleMainCatChange(e.target.value)}
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl bg-white outline-none focus:border-brand"
             >
-              {categories.map((c) => (
-                <option key={c.id} value={c.name}>
+              {categories.map((c, idx) => (
+                <option key={`${c.id}-${idx}`} value={c.name}>
                   {c.name}
                 </option>
               ))}
@@ -587,8 +677,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               {availableSubcats.length === 0 ? (
                 <option value="">General</option>
               ) : (
-                availableSubcats.map((s) => (
-                  <option key={s} value={s}>
+                availableSubcats.map((s, idx) => (
+                  <option key={`${s}-${idx}`} value={s}>
                     {s}
                   </option>
                 ))
@@ -688,9 +778,49 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               />
             </label>
           </div>
-          <p className="text-[11px] text-slate-500">
-            Tip: "Choose files" se upload ki gayi photos auto-compress hokar Cloud me safe save hoti hain. URL paste karne par direct Save Product bhi dabaa sakte hain.
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <p className="text-slate-500">
+              {cloudConnected
+                ? '✨ Auto-Link Active: "Choose files" se photo compress (~80 KB) hokar seedha Supabase Storage Link me badal jati hai (Database MB bilkul nahi bharta).'
+                : 'Tip: Supabase connect karke "Choose files" use karne par photo automatic cloud link ban jati hai.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowBucketSqlHelp((v) => !v)}
+              className="font-bold text-brand hover:underline shrink-0"
+            >
+              {showBucketSqlHelp ? 'Hide Bucket SQL' : '1-Time Bucket Setup SQL'}
+            </button>
+          </div>
+
+          {showBucketSqlHelp && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 space-y-2 text-[11px] text-amber-950">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-extrabold">
+                  1-Time Supabase Auto-Link Bucket Setup (Run once in Supabase → SQL Editor):
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const ok = await copyTextToClipboard(STORAGE_BUCKET_SQL);
+                    onToast(
+                      ok
+                        ? 'Bucket SQL copied! Paste in Supabase SQL Editor and click RUN.'
+                        : 'Copy failed — select SQL below manually',
+                      ok ? 'success' : 'error'
+                    );
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>Copy Bucket SQL</span>
+                </button>
+              </div>
+              <pre className="p-2.5 rounded-lg bg-slate-900 text-slate-200 font-mono text-[10px] overflow-x-auto leading-relaxed">
+                {STORAGE_BUCKET_SQL}
+              </pre>
+            </div>
+          )}
 
           <div className="flex flex-wrap gap-2.5">
             {galleryImages.length === 0 ? (
@@ -698,40 +828,55 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                 No photos added yet. Add URLs or upload photos above.
               </span>
             ) : (
-              galleryImages.map((src, idx) => (
-                <div
-                  key={`${src.slice(0, 40)}-${idx}`}
-                  className={`relative w-16 h-16 rounded-xl border overflow-hidden bg-white ${
-                    brokenDraftUrls[src] ? 'border-amber-500' : 'border-slate-300'
-                  }`}
-                >
-                  <SafeImage
-                    src={src}
-                    alt={`Draft ${idx + 1}`}
-                    className="w-full h-full object-contain p-0.5"
-                    onImageFail={() =>
-                      setBrokenDraftUrls((prev) => ({ ...prev, [src]: true }))
-                    }
-                  />
-                  {brokenDraftUrls[src] && (
-                    <span
-                      title="Image link load nahi ho rahi — file upload ya dusra URL try karein"
-                      className="absolute inset-x-0 bottom-0 bg-amber-500/95 text-[8px] font-extrabold text-slate-950 text-center leading-tight py-0.5"
-                    >
-                      Blocked Link
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
-                    }
-                    className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-xs font-bold leading-none flex items-center justify-center"
+              galleryImages.map((src, idx) => {
+                const isCloudLink = /^https?:\/\//i.test(src);
+                return (
+                  <div
+                    key={`${src.slice(0, 40)}-${idx}`}
+                    className={`relative w-16 h-16 rounded-xl border overflow-hidden bg-white ${
+                      brokenDraftUrls[src] ? 'border-amber-500' : 'border-slate-300'
+                    }`}
                   >
-                    ×
-                  </button>
-                </div>
-              ))
+                    <SafeImage
+                      src={src}
+                      alt={`Draft ${idx + 1}`}
+                      className="w-full h-full object-contain p-0.5"
+                      onImageFail={() =>
+                        setBrokenDraftUrls((prev) => ({ ...prev, [src]: true }))
+                      }
+                    />
+                    {brokenDraftUrls[src] ? (
+                      <span
+                        title="Image link load nahi ho rahi — file upload ya dusra URL try karein"
+                        className="absolute inset-x-0 bottom-0 bg-amber-500/95 text-[8px] font-extrabold text-slate-950 text-center leading-tight py-0.5"
+                      >
+                        Blocked Link
+                      </span>
+                    ) : (
+                      <span
+                        title={isCloudLink ? src : 'Compressed inline image'}
+                        className={`absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded text-[8px] font-extrabold inline-flex items-center gap-0.5 ${
+                          isCloudLink
+                            ? 'bg-emerald-600/90 text-white'
+                            : 'bg-slate-800/80 text-white'
+                        }`}
+                      >
+                        {isCloudLink && <Link2 className="w-2 h-2" />}
+                        <span>{isCloudLink ? 'Link' : 'Local'}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-xs font-bold leading-none flex items-center justify-center"
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -886,7 +1031,61 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
       {/* Existing Store Products */}
       <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-extrabold text-slate-900">Existing Store Products</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-extrabold text-slate-900">Existing Store Products</h3>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setStockFilter('ALL')}
+                className={`px-2.5 py-1 rounded-lg border ${
+                  stockFilter === 'ALL'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                All ({products.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockFilter('OUT')}
+                className={`px-2.5 py-1 rounded-lg border ${
+                  stockFilter === 'OUT'
+                    ? 'bg-rose-600 text-white border-rose-600'
+                    : outOfStockCount > 0
+                    ? 'bg-rose-50 text-rose-700 border-rose-200'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                Out of Stock ({outOfStockCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockFilter('LOW')}
+                className={`px-2.5 py-1 rounded-lg border ${
+                  stockFilter === 'LOW'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : lowStockCount > 0
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                Low Stock ≤5 ({lowStockCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStockFilter('DEMAND')}
+                className={`px-2.5 py-1 rounded-lg border ${
+                  stockFilter === 'DEMAND'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : totalInterestedCustomers > 0
+                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                    : 'bg-slate-50 text-slate-500 border-slate-200'
+                }`}
+              >
+                Notify Demand ({demandProductCount} · {totalInterestedCustomers})
+              </button>
+            </div>
+          </div>
           <input
             type="text"
             value={prodFilter}
@@ -896,46 +1095,173 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           />
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          {filteredProducts.map((p) => (
-            <div
-              key={p.id}
-              className="flex items-center gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/70"
-            >
-              <SafeImage
-                src={p.images?.[0]}
-                alt={p.title}
-                className="w-14 h-14 rounded-xl object-contain p-0.5 bg-white border border-slate-200 shrink-0"
-              />
-              <div className="flex-1 min-w-0">
-                <p className="text-[11px] font-bold text-brand truncate">
-                  {p.main_category}
-                  {p.sub_category ? ` · ${p.sub_category}` : ''}
-                </p>
-                <h4 className="text-xs font-bold text-slate-900 truncate">{p.title}</h4>
-                <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
-                  <strong>₹{p.price}</strong>{' '}
-                  <span className="line-through text-slate-400">₹{p.mrp}</span> · Stock:{' '}
-                  <strong>{p.stock}</strong>
-                </p>
+          {filteredProducts.map((p, idx) => {
+            const isOut = Number(p.stock) <= 0;
+            const isLow = Number(p.stock) > 0 && Number(p.stock) <= 5;
+            const restockVal = quickStockMap[p.id] ?? '50';
+            const notifyList = stockNotifyRequests[p.id] || [];
+            const isNotifyExpanded = Boolean(expandedNotifyMap[p.id]);
+            return (
+              <div
+                key={`${p.id}-${idx}`}
+                className={`p-3 rounded-xl border space-y-2.5 ${
+                  isOut
+                    ? 'border-rose-300 bg-rose-50/70'
+                    : isLow
+                    ? 'border-amber-300 bg-amber-50/60'
+                    : notifyList.length > 0
+                    ? 'border-indigo-200 bg-indigo-50/30'
+                    : 'border-slate-200 bg-slate-50/70'
+                }`}
+              >
+                <div className="flex items-center gap-3">
+                  <SafeImage
+                    src={p.images?.[0]}
+                    alt={p.title}
+                    className="w-14 h-14 rounded-xl object-contain p-0.5 bg-white border border-slate-200 shrink-0"
+                  />
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <p className="text-[11px] font-bold text-brand truncate">
+                      {p.main_category}
+                      {p.sub_category ? ` · ${p.sub_category}` : ''}
+                    </p>
+                    <h4 className="text-xs font-bold text-slate-900 truncate">{p.title}</h4>
+                    <p className="text-xs text-slate-600 tabular-nums flex flex-wrap items-center gap-1.5">
+                      <span>
+                        <strong>₹{p.price}</strong>{' '}
+                        <span className="line-through text-slate-400">₹{p.mrp}</span>
+                      </span>
+                      <span>·</span>
+                      {isOut ? (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">
+                          OUT OF STOCK (0)
+                        </span>
+                      ) : isLow ? (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-extrabold">
+                          LOW STOCK ({p.stock})
+                        </span>
+                      ) : (
+                        <span>
+                          Stock: <strong>{p.stock}</strong>
+                        </span>
+                      )}
+                    </p>
+                    {notifyList.length > 0 && (
+                      <div className="pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedNotifyMap((prev) => ({ ...prev, [p.id]: !prev[p.id] }))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-extrabold transition"
+                        >
+                          <BellRing className="w-3 h-3" />
+                          <span>
+                            {notifyList.length} Customer{notifyList.length > 1 ? 's' : ''} Interested
+                          </span>
+                          {isNotifyExpanded ? (
+                            <ChevronUp className="w-3 h-3" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3" />
+                          )}
+                        </button>
+                      </div>
+                    )}
+                    {(isOut || isLow) && onQuickRestock && (
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        <input
+                          type="number"
+                          min={1}
+                          value={restockVal}
+                          onChange={(e) =>
+                            setQuickStockMap((prev) => ({ ...prev, [p.id]: e.target.value }))
+                          }
+                          className="w-16 px-2 py-0.5 text-[11px] font-bold border border-slate-300 rounded-md bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const qty = Math.max(1, Number(restockVal) || 50);
+                            void onQuickRestock(p.id, Number(p.stock) + qty);
+                          }}
+                          className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold"
+                        >
+                          + Restock
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => startEditProduct(p)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteProduct(p.id)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 text-xs font-bold text-rose-700 border border-rose-200"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+
+                {isNotifyExpanded && notifyList.length > 0 && (
+                  <div className="rounded-lg bg-white border border-indigo-200 p-2.5 space-y-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-indigo-900">
+                        Interested Customers ({notifyList.length})
+                      </span>
+                      {onClearStockNotify && (
+                        <button
+                          type="button"
+                          onClick={() => onClearStockNotify(p.id)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 hover:bg-rose-50 text-slate-600 hover:text-rose-700 font-bold text-[10px]"
+                        >
+                          <Trash2 className="w-2.5 h-2.5" />
+                          <span>Clear List</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="max-h-36 overflow-y-auto divide-y divide-slate-100">
+                      {notifyList.map((entry, idx) => {
+                        const waText = encodeURIComponent(
+                          `Namaste ${entry.customerName}! Good news from ZIVOKAM: "${p.title}" (₹${p.price}) is back in stock now. Order before it sells out!`
+                        );
+                        return (
+                          <div
+                            key={`${entry.id}-${idx}`}
+                            className="py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-900 truncate">
+                                {entry.customerName} · +91 {entry.customerPhone}
+                              </p>
+                              <p className="text-[10px] text-slate-400">
+                                Requested {formatDateIN(entry.createdAt)}
+                              </p>
+                            </div>
+                            <a
+                              href={`https://wa.me/91${entry.customerPhone}?text=${waText}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2 py-1 rounded-md bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[10px] inline-flex items-center gap-1 shrink-0"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              <span>WhatsApp</span>
+                            </a>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="flex flex-col gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => startEditProduct(p)}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteProduct(p.id)}
-                  className="px-2.5 py-1 rounded-lg bg-rose-50 text-xs font-bold text-rose-700 border border-rose-200"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

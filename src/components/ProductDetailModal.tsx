@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
+  BellRing,
   Camera,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
+  Layers,
+  Plus,
   RotateCcw,
   Share2,
   Star,
@@ -17,6 +21,7 @@ import {
   compressReviewPhotoToDataUrl,
   decodeProductSpec,
   formatDateIN,
+  getRelatedProducts,
   shareWithFriend,
 } from '../utils/vault';
 import { AppLang, localizeCategoryName, UI_DICT } from '../utils/i18n';
@@ -24,8 +29,13 @@ import { SafeImage } from './SafeImage';
 
 interface ProductDetailModalProps {
   product: Product | null;
+  allProducts?: Product[];
   settings: StoreSettings;
   lang?: AppLang;
+  isNotified?: boolean;
+  notifyCount?: number;
+  onRequestNotify?: (product: Product) => void;
+  onSelectProduct?: (product: Product) => void;
   onClose: () => void;
   onAddToCart: (productId: string, qty: number, goToCart: boolean) => void;
   onSubmitReview: (
@@ -40,14 +50,20 @@ interface ProductDetailModalProps {
 
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
+  allProducts = [],
   settings,
   lang = 'en',
+  isNotified = false,
+  notifyCount = 0,
+  onRequestNotify,
+  onSelectProduct,
   onClose,
   onAddToCart,
   onSubmitReview,
   onToast,
 }) => {
   const t = UI_DICT[lang];
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
   const [selectedImage, setSelectedImage] = useState('');
   const [qty, setQty] = useState(1);
   const [selectedSize, setSelectedSize] = useState('');
@@ -79,9 +95,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setReviewFilter('all');
     setDescExpanded(false);
     setPhotoLightbox(null);
+    modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product]);
 
   if (!product) return null;
+
+  const { similarStrict, relatedAll } = getRelatedProducts(product, allProducts, 10);
 
   const images = product.images?.length ? product.images : [''];
   const discountPct =
@@ -245,7 +264,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
         </div>
 
-        <div className="overflow-y-auto p-4 sm:p-6 space-y-6">
+        <div ref={modalBodyRef} className="overflow-y-auto p-4 sm:p-6 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
             {/* Left Gallery & Zoom */}
             <div className="space-y-3 md:sticky md:top-0">
@@ -296,6 +315,39 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
               )}
               <p className="text-[11px] text-slate-400 text-center">{t.zoomHint}</p>
+
+              {similarStrict.length > 0 && onSelectProduct && (
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-brand" />
+                    <span>
+                      {similarStrict.length} {t.similarProductsTitle}
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    {similarStrict.map((sim, idx) => (
+                      <button
+                        type="button"
+                        key={`${sim.id}-${idx}`}
+                        onClick={() => onSelectProduct(sim)}
+                        title={`${sim.title} — ₹${sim.price}`}
+                        className="group w-14 shrink-0 text-left space-y-1"
+                      >
+                        <div className="w-14 h-14 rounded-xl border border-slate-200 group-hover:border-brand bg-white overflow-hidden transition p-0.5">
+                          <SafeImage
+                            src={sim.images?.[0] || ''}
+                            alt={sim.title}
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+                        <p className="text-[10px] font-bold text-slate-800 group-hover:text-brand text-center tabular-nums truncate">
+                          ₹{sim.price}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Right Purchase & Specs */}
@@ -318,11 +370,19 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     </span>
                   )}
                   <span
-                    className={`ml-auto text-xs font-semibold ${
-                      soldOut ? 'text-rose-700' : 'text-emerald-700'
+                    className={`ml-auto text-xs font-bold ${
+                      soldOut
+                        ? 'text-rose-700'
+                        : Number(product.stock) <= 5
+                        ? 'text-amber-700'
+                        : 'text-emerald-700'
                     }`}
                   >
-                    {soldOut ? t.outOfStock : `${t.inStockPrefix} · ${product.stock} ${t.leftSuffix}`}
+                    {soldOut
+                      ? t.outOfStock
+                      : Number(product.stock) <= 5
+                      ? `${lang === 'hi' ? 'सिर्फ' : 'Only'} ${product.stock} ${t.leftSuffix}`
+                      : `${t.inStockPrefix} · ${product.stock} ${t.leftSuffix}`}
                   </span>
                 </div>
 
@@ -332,10 +392,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       {t.availableOptions}
                     </span>
                     <div className="flex flex-wrap gap-1.5">
-                      {product.sizes.map((sz) => (
+                      {product.sizes.map((sz, idx) => (
                         <button
                           type="button"
-                          key={sz}
+                          key={`${sz}-${idx}`}
                           onClick={() => setSelectedSize(sz)}
                           className={`px-3 py-1 rounded-lg border text-xs font-semibold transition ${
                             selectedSize === sz
@@ -425,47 +485,83 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               </div>
 
               {/* Quantity & Actions */}
-              <div className="pt-3 border-t border-slate-100 flex items-center gap-2.5">
-                <div className="flex items-center border border-slate-300 rounded-xl bg-slate-50">
+              {soldOut && onRequestNotify ? (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
                   <button
                     type="button"
-                    onClick={() => setQty((q) => Math.max(1, q - 1))}
-                    className="px-3.5 py-2.5 font-bold text-slate-700 hover:text-brand"
+                    onClick={() => onRequestNotify(product)}
+                    className={`w-full py-3 px-4 rounded-xl font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition ${
+                      isNotified
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                        : 'bg-slate-900 hover:bg-slate-800 text-white'
+                    }`}
                   >
-                    −
+                    {isNotified ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                        <span>{t.notifyMeSavedBtn}</span>
+                      </>
+                    ) : (
+                      <>
+                        <BellRing className="w-4 h-4 text-amber-400" />
+                        <span>{t.notifyMeLongBtn}</span>
+                      </>
+                    )}
                   </button>
-                  <span className="px-3 font-bold text-sm tabular-nums">{qty}</span>
+                  {notifyCount > 0 && (
+                    <p className="text-[11px] font-semibold text-slate-500 text-center flex items-center justify-center gap-1">
+                      <Bell className="w-3 h-3 text-brand" />
+                      <span>
+                        {lang === 'hi'
+                          ? `${notifyCount} ग्राहक स्टॉक आने का इंतज़ार कर रहे हैं`
+                          : `${notifyCount} shopper${notifyCount > 1 ? 's' : ''} waiting for restock`}
+                      </span>
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="pt-3 border-t border-slate-100 flex items-center gap-2.5">
+                  <div className="flex items-center border border-slate-300 rounded-xl bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.max(1, q - 1))}
+                      className="px-3.5 py-2.5 font-bold text-slate-700 hover:text-brand"
+                    >
+                      −
+                    </button>
+                    <span className="px-3 font-bold text-sm tabular-nums">{qty}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQty((q) => Math.min(Math.max(1, product.stock), q + 1))}
+                      className="px-3.5 py-2.5 font-bold text-slate-700 hover:text-brand"
+                    >
+                      +
+                    </button>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setQty((q) => Math.min(Math.max(1, product.stock), q + 1))}
-                    className="px-3.5 py-2.5 font-bold text-slate-700 hover:text-brand"
+                    disabled={soldOut}
+                    onClick={() => {
+                      onAddToCart(product.id, qty, false);
+                      onClose();
+                    }}
+                    className="flex-1 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
                   >
-                    +
+                    {t.addToCart}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={soldOut}
+                    onClick={() => {
+                      onAddToCart(product.id, qty, true);
+                      onClose();
+                    }}
+                    className="flex-1 py-3 px-4 rounded-xl bg-brand disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
+                  >
+                    {t.buyNow}
                   </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={soldOut}
-                  onClick={() => {
-                    onAddToCart(product.id, qty, false);
-                    onClose();
-                  }}
-                  className="flex-1 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
-                >
-                  {t.addToCart}
-                </button>
-                <button
-                  type="button"
-                  disabled={soldOut}
-                  onClick={() => {
-                    onAddToCart(product.id, qty, true);
-                    onClose();
-                  }}
-                  className="flex-1 py-3 px-4 rounded-xl bg-brand disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
-                >
-                  {t.buyNow}
-                </button>
-              </div>
+              )}
             </div>
           </div>
 
@@ -644,7 +740,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   const rPhotos = (r.photos || []).filter(Boolean);
                   return (
                     <div
-                      key={r.id || idx}
+                      key={`${r.id || 'rev'}-${idx}`}
                       className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-2"
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -714,6 +810,124 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               )}
             </div>
           </div>
+
+          {/* People Also Viewed / Related Variety Carousel */}
+          {relatedAll.length > 0 && onSelectProduct && (
+            <div className="border-t border-slate-200 pt-5 space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900">
+                    {t.relatedProductsTitle}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    {t.relatedProductsHint}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-stretch gap-3 overflow-x-auto pb-2 snap-x">
+                {relatedAll.map((rel, idx) => {
+                  const relOutOfStock = Number(rel.stock) <= 0;
+                  const relDiscount =
+                    rel.mrp > rel.price
+                      ? Math.max(0, Math.round(((rel.mrp - rel.price) / rel.mrp) * 100))
+                      : 0;
+                  const relRevCount = rel.reviews?.length || 0;
+                  const relRating =
+                    relRevCount > 0
+                      ? (
+                          (rel.reviews || []).reduce(
+                            (acc, r) => acc + (Number(r.rating) || 5),
+                            0
+                          ) / relRevCount
+                        ).toFixed(1)
+                      : null;
+
+                  return (
+                    <div
+                      key={`${rel.id}-${idx}`}
+                      onClick={() => onSelectProduct(rel)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectProduct(rel);
+                        }
+                      }}
+                      className="w-36 sm:w-44 shrink-0 snap-start rounded-xl border border-slate-200 bg-white hover:border-brand hover:shadow-md transition overflow-hidden flex flex-col justify-between cursor-pointer group"
+                    >
+                      <div>
+                        <div className="relative aspect-square bg-slate-50 border-b border-slate-100 p-2 flex items-center justify-center overflow-hidden">
+                          <SafeImage
+                            src={rel.images?.[0] || ''}
+                            alt={rel.title}
+                            fallbackLabel={rel.title}
+                            className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
+                          />
+                          {relDiscount > 0 && (
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
+                              {relDiscount}% {t.offLabel}
+                            </span>
+                          )}
+                          {relOutOfStock && (
+                            <span className="absolute inset-x-0 bottom-0 bg-slate-900/75 text-white text-[10px] font-bold text-center py-0.5">
+                              {t.outOfStock}
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="p-2.5 space-y-1">
+                          <p className="text-[10px] font-semibold text-slate-400 truncate">
+                            {rel.sub_category ||
+                              (rel.main_category
+                                ? localizeCategoryName(rel.main_category, lang)
+                                : t.catalogFallback)}
+                          </p>
+                          <p className="text-xs font-bold text-slate-800 line-clamp-2 leading-snug group-hover:text-brand transition">
+                            {rel.title}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="px-2.5 pb-2.5 pt-1 space-y-1.5">
+                        <div className="flex items-baseline gap-1.5 flex-wrap tabular-nums">
+                          <span className="text-sm font-extrabold text-slate-900">
+                            ₹{rel.price}
+                          </span>
+                          {rel.mrp > rel.price && (
+                            <span className="text-[11px] text-slate-400 line-through">
+                              ₹{rel.mrp}
+                            </span>
+                          )}
+                          {relRating && (
+                            <span className="ml-auto inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">
+                              <span>{relRating}</span>
+                              <span>★</span>
+                            </span>
+                          )}
+                        </div>
+
+                        {!relOutOfStock && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddToCart(rel.id, 1, false);
+                            }}
+                            className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-brand text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>{t.addBtn.replace(/^\+\s*/, '')}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
