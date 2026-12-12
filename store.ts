@@ -70,6 +70,15 @@ export interface StructuredAddress {
   pincode: string;
 }
 
+export interface SavedCustomerAddress extends StructuredAddress {
+  id: string;
+  label?: string;
+  isDefault?: boolean;
+  updatedAt: string;
+}
+
+export type CustomerAddressBook = Record<string, SavedCustomerAddress[]>;
+
 export interface ReturnPhotoPreview {
   label: string;
   name: string;
@@ -107,7 +116,7 @@ export interface OrderRecord {
   shipping: number;
   discount: number;
   total: number;
-  payment_mode: 'UPI' | 'COD';
+  payment_mode: 'RAZORPAY' | 'UPI' | 'COD';
   utr_ref: string;
   status: OrderStatus;
   cancelled_by?: 'Customer' | 'Admin' | '';
@@ -166,11 +175,16 @@ export interface StoreSettings {
   logoUrl: string;
   brandColor: string;
   announcement: string;
+  announcementBgColor?: string;
+  announcementTextColor?: string;
+  promoBannerText?: string;
   heroBadge: string;
   heroTitle: string;
   heroSubtitle: string;
   heroCta: string;
   heroImg: string;
+  heroBgImg?: string;
+  heroBgColor?: string;
   catalogHeading?: string;
   trust1: string;
   trust2: string;
@@ -217,6 +231,16 @@ export interface VisitedCustomer {
   visitedAt: string;
   device: string;
 }
+
+export interface StockNotifyEntry {
+  id: string;
+  productId: string;
+  customerName: string;
+  customerPhone: string;
+  createdAt: string;
+}
+
+export type StockNotifyMap = Record<string, StockNotifyEntry[]>;
 
 export interface ToastItem {
   id: string;

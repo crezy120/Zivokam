@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Trash2 } from 'lucide-react';
+import { Download, ImagePlus, Trash2, X } from 'lucide-react';
 import {
   CouponCode,
   OrderRecord,
@@ -11,9 +11,15 @@ import {
   DEFAULT_PRIVACY_POLICY,
   DEFAULT_TERMS_POLICY,
   INITIAL_SETTINGS,
-  SUPABASE_SQL_SCHEMA,
+  STORAGE_BUCKET_SQL,
+  SUPABASE_FULL_WITH_STORAGE_SQL,
 } from '../../data/defaults';
-import { downloadCsvFile, formatDateTimeIN } from '../../utils/vault';
+import { RichHighlightText } from '../../utils/richText';
+import {
+  compressProductPhotoToDataUrl,
+  downloadCsvFile,
+  formatDateTimeIN,
+} from '../../utils/vault';
 
 /* =========================
  * 1. COUPONS TAB
@@ -123,11 +129,11 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        {coupons.map((c) => {
+        {coupons.map((c, idx) => {
           const isUpiOnly = c.paymentScope === 'UPI';
           return (
             <div
-              key={c.code}
+              key={`${c.code}-${idx}`}
               className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
             >
               <div>
@@ -181,16 +187,35 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
  * ========================= */
 interface AdminStoreEditorTabProps {
   settings: StoreSettings;
+  cloudConnected?: boolean;
+  onUploadMedia?: (
+    file: File,
+    folder?: string,
+    maxDim?: number
+  ) => Promise<{
+    url: string;
+    viaCloud: boolean;
+    bucketSetupNeeded?: boolean;
+    errorMsg?: string;
+  }>;
   onSaveSettings: (next: StoreSettings) => void;
+  onToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
   settings,
+  cloudConnected = false,
+  onUploadMedia,
   onSaveSettings,
+  onToast,
 }) => {
   const [draft, setDraft] = useState<StoreSettings>(settings);
   const [isDirty, setIsDirty] = useState(false);
   const lastSettingsJsonRef = useRef<string>(JSON.stringify(settings));
+  const announcementRef = useRef<HTMLInputElement | null>(null);
+  const promoBannerRef = useRef<HTMLInputElement | null>(null);
+  const [highlightPickerColor, setHighlightPickerColor] = useState('#fde047');
+  const [uploadingBanner, setUploadingBanner] = useState(false);
 
   useEffect(() => {
     const nextJson = JSON.stringify(settings);
@@ -204,6 +229,30 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
   const setField = <K extends keyof StoreSettings>(key: K, val: StoreSettings[K]) => {
     setIsDirty(true);
     setDraft((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const applyFormatToField = (
+    field: 'announcement' | 'promoBannerText',
+    ref: React.RefObject<HTMLInputElement | null>,
+    mode: 'bold' | 'color',
+    hexColor?: string
+  ) => {
+    const current = String(draft[field] || '');
+    const el = ref.current;
+    const start = el && typeof el.selectionStart === 'number' ? el.selectionStart : current.length;
+    const end = el && typeof el.selectionEnd === 'number' ? el.selectionEnd : current.length;
+    const hasSelection = end > start;
+    const selected = hasSelection ? current.slice(start, end) : 'ZIVOKAM10';
+    const wrapped =
+      mode === 'bold'
+        ? `**${selected}**`
+        : `[c=${hexColor || highlightPickerColor}]**${selected}**[/c]`;
+    const nextValue = hasSelection
+      ? current.slice(0, start) + wrapped + current.slice(end)
+      : current
+      ? `${current} ${wrapped}`
+      : wrapped;
+    setField(field, nextValue);
   };
 
   const handleSaveSettings = () => {
@@ -293,16 +342,145 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             </div>
           </div>
         </div>
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">
-            Top Announcement Ticker Text
-          </label>
+        {/* Top Announcement Ticker + Bold/Color Formatter */}
+        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-bold text-slate-800">
+              Top Announcement Ticker Text (Select text &amp; click Bold / Color to highlight Promo Codes)
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyFormatToField('announcement', announcementRef, 'bold')}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-extrabold text-[11px]"
+                title="Make selected text Bold"
+              >
+                B Bold
+              </button>
+              {[
+                { label: 'Yellow', hex: '#fde047' },
+                { label: 'Green', hex: '#4ade80' },
+                { label: 'Orange', hex: '#fb923c' },
+                { label: 'Pink', hex: '#fb7185' },
+                { label: 'Cyan', hex: '#22d3ee' },
+                { label: 'White', hex: '#ffffff' },
+              ].map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  onClick={() =>
+                    applyFormatToField('announcement', announcementRef, 'color', sw.hex)
+                  }
+                  title={`Bold + ${sw.label}`}
+                  className="w-6 h-6 rounded-md border border-slate-300 shadow-xs shrink-0"
+                  style={{ backgroundColor: sw.hex }}
+                />
+              ))}
+              <input
+                type="color"
+                value={highlightPickerColor}
+                onChange={(e) => setHighlightPickerColor(e.target.value)}
+                title="Custom Highlight Text Color"
+                className="w-7 h-6 rounded border border-slate-300 cursor-pointer"
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  applyFormatToField('announcement', announcementRef, 'color', highlightPickerColor)
+                }
+                className="px-2 py-1 rounded-lg bg-white border border-slate-300 font-bold text-[11px] text-slate-700 hover:border-brand"
+              >
+                Apply Color
+              </button>
+            </div>
+          </div>
+
           <input
+            ref={announcementRef}
             type="text"
             value={draft.announcement}
             onChange={(e) => setField('announcement', e.target.value)}
-            className="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl"
+            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-xl font-mono"
           />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-600">Ticker Background:</span>
+              <input
+                type="color"
+                value={draft.announcementBgColor || '#0f172a'}
+                onChange={(e) => setField('announcementBgColor', e.target.value)}
+                className="h-7 w-11 rounded border border-slate-300 cursor-pointer"
+              />
+              <span className="font-mono text-[11px] text-slate-600">
+                {draft.announcementBgColor || '#0f172a'}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-600">Ticker Base Text Color:</span>
+              <input
+                type="color"
+                value={draft.announcementTextColor || '#fcd34d'}
+                onChange={(e) => setField('announcementTextColor', e.target.value)}
+                className="h-7 w-11 rounded border border-slate-300 cursor-pointer"
+              />
+              <span className="font-mono text-[11px] text-slate-600">
+                {draft.announcementTextColor || '#fcd34d'}
+              </span>
+            </div>
+          </div>
+
+          <div
+            className="px-3 py-2 rounded-xl text-xs font-semibold text-center border border-slate-700/30"
+            style={{
+              backgroundColor: draft.announcementBgColor || '#0f172a',
+              color: draft.announcementTextColor || '#fcd34d',
+            }}
+          >
+            <span className="text-[10px] uppercase tracking-wider opacity-70 mr-2">Live Preview:</span>
+            <RichHighlightText text={draft.announcement} />
+          </div>
+        </div>
+
+        {/* Highlighted Storefront Promo Offer Strip */}
+        <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="font-bold text-amber-950">
+              Promo / New Offer Highlight Strip (Shown prominently on Storefront)
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyFormatToField('promoBannerText', promoBannerRef, 'bold')}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-extrabold text-[11px]"
+              >
+                B Bold
+              </button>
+              {['#fde047', '#4ade80', '#fb923c', '#fb7185', '#22d3ee', '#ffffff'].map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => applyFormatToField('promoBannerText', promoBannerRef, 'color', hex)}
+                  title={`Highlight with ${hex}`}
+                  className="w-6 h-6 rounded-md border border-slate-300 shadow-xs shrink-0"
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+          </div>
+          <input
+            ref={promoBannerRef}
+            type="text"
+            value={draft.promoBannerText ?? ''}
+            onChange={(e) => setField('promoBannerText', e.target.value)}
+            placeholder="Leave blank to hide, or write e.g. 🔥 NEW OFFER: Use [c=#fde047]**ZIVOKAM10**[/c]!"
+            className="w-full px-3 py-2 text-xs bg-white border border-amber-300 rounded-xl font-mono"
+          />
+          {draft.promoBannerText?.trim() && (
+            <div className="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold text-center">
+              <RichHighlightText text={draft.promoBannerText} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -352,15 +530,203 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
           </div>
           <div>
             <label className="font-bold text-slate-700 block mb-1">
-              Hero Side Image URL (Optional)
+              Hero Right-Side Image (Optional Photo or URL)
             </label>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draft.heroImg}
+                onChange={(e) => setField('heroImg', e.target.value)}
+                placeholder="Paste URL or upload side banner"
+                className="flex-1 min-w-0 px-3 py-2 border border-slate-300 rounded-xl"
+              />
+              <label className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer inline-flex items-center gap-1 shrink-0">
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>Upload</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setUploadingBanner(true);
+                    if (onUploadMedia) {
+                      const res = await onUploadMedia(file, 'banners', 1000);
+                      setUploadingBanner(false);
+                      if (res.url) setField('heroImg', res.url);
+                      if (res.bucketSetupNeeded) {
+                        onToast?.(
+                          'Run Storage Bucket SQL once in Supabase Live Cloud tab for auto-link!',
+                          'info'
+                        );
+                      } else if (res.viaCloud) {
+                        onToast?.('Side image uploaded → Supabase Link ready!', 'success');
+                      }
+                    } else {
+                      const dataUrl = await compressProductPhotoToDataUrl(file, 1000);
+                      setUploadingBanner(false);
+                      if (dataUrl) setField('heroImg', dataUrl);
+                    }
+                  }}
+                />
+              </label>
+              {draft.heroImg?.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setField('heroImg', '')}
+                  title="Remove Side Image"
+                  className="p-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Full Hero Background Image & Theme Selector */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-extrabold text-slate-900">
+                Hero Full Background Image / Banner Theme (Behind Headline)
+              </p>
+              <p className="text-[11px] text-slate-500">
+                Upload a custom banner photo from Phone/PC, paste an image link, or choose a rich background color.
+              </p>
+            </div>
+            {draft.heroBgImg?.trim() && (
+              <button
+                type="button"
+                onClick={() => setField('heroBgImg', '')}
+                className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[11px] inline-flex items-center gap-1"
+              >
+                <X className="w-3 h-3" />
+                <span>Remove Background Photo</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
-              value={draft.heroImg}
-              onChange={(e) => setField('heroImg', e.target.value)}
-              placeholder="Optional banner photo URL"
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl"
+              value={draft.heroBgImg ?? ''}
+              onChange={(e) => setField('heroBgImg', e.target.value)}
+              placeholder="Paste Hero Background Banner URL (https://...) or click Upload Banner Photo →"
+              className="flex-1 min-w-[220px] px-3 py-2 bg-white border border-slate-300 rounded-xl"
             />
+            <label className="px-3.5 py-2 rounded-xl bg-brand hover:opacity-95 text-white font-bold cursor-pointer inline-flex items-center gap-1.5 shrink-0">
+              <ImagePlus className="w-4 h-4" />
+              <span>{uploadingBanner ? 'Compressing...' : 'Upload Banner Photo'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setUploadingBanner(true);
+                  if (onUploadMedia) {
+                    const res = await onUploadMedia(file, 'banners', 1400);
+                    setUploadingBanner(false);
+                    if (res.url) setField('heroBgImg', res.url);
+                    if (res.bucketSetupNeeded) {
+                      onToast?.(
+                        'Run Storage Bucket SQL once in Supabase Live Cloud tab for auto-link!',
+                        'info'
+                      );
+                    } else if (res.viaCloud) {
+                      onToast?.('Hero Banner uploaded → Supabase Auto-Link ready!', 'success');
+                    }
+                  } else {
+                    const dataUrl = await compressProductPhotoToDataUrl(file, 1400);
+                    setUploadingBanner(false);
+                    if (dataUrl) setField('heroBgImg', dataUrl);
+                  }
+                }}
+              />
+            </label>
+          </div>
+          {cloudConnected && (
+            <p className="text-[11px] font-semibold text-emerald-700">
+              ✨ Supabase Auto-Link Active: Uploaded banner photos automatically become lightweight URLs.
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <span className="font-semibold text-slate-600">Or Pick Banner Color Theme:</span>
+            {[
+              { label: 'Midnight Slate', hex: '#0f172a' },
+              { label: 'Royal Indigo', hex: '#1e1b4b' },
+              { label: 'Emerald Luxury', hex: '#064e3b' },
+              { label: 'Festive Maroon', hex: '#4c0519' },
+              { label: 'Deep Ocean', hex: '#0c4a6e' },
+            ].map((preset) => (
+              <button
+                key={preset.hex}
+                type="button"
+                onClick={() => setField('heroBgColor', preset.hex)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1.5 transition ${
+                  (draft.heroBgColor || '#0f172a') === preset.hex
+                    ? 'border-brand ring-1 ring-brand bg-white text-slate-900'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                }`}
+              >
+                <span
+                  className="w-3.5 h-3.5 rounded-full border border-white shadow-xs"
+                  style={{ backgroundColor: preset.hex }}
+                />
+                <span>{preset.label}</span>
+              </button>
+            ))}
+            <input
+              type="color"
+              value={draft.heroBgColor || '#0f172a'}
+              onChange={(e) => setField('heroBgColor', e.target.value)}
+              title="Custom Hero Background Color"
+              className="w-8 h-7 rounded border border-slate-300 cursor-pointer"
+            />
+          </div>
+
+          {/* Live Hero Banner Mini Preview */}
+          <div
+            className="relative overflow-hidden rounded-2xl p-4 sm:p-5 text-white border border-slate-700/50"
+            style={{
+              backgroundColor: draft.heroBgColor || '#0f172a',
+              backgroundImage: draft.heroBgImg?.trim()
+                ? undefined
+                : `linear-gradient(135deg, ${draft.heroBgColor || '#0f172a'} 0%, #1e293b 55%, ${draft.heroBgColor || '#0f172a'} 100%)`,
+            }}
+          >
+            {draft.heroBgImg?.trim() && (
+              <>
+                <img
+                  src={draft.heroBgImg.trim()}
+                  alt="Hero Background Preview"
+                  className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-900/70 to-slate-950/50 pointer-events-none" />
+              </>
+            )}
+            <div className="relative z-10 flex items-center justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <span className="inline-block px-2 py-0.5 rounded bg-amber-400/20 text-amber-300 text-[10px] font-bold">
+                  {draft.heroBadge}
+                </span>
+                <p className="text-sm sm:text-base font-extrabold truncate">{draft.heroTitle}</p>
+                <p className="text-[11px] text-slate-200 line-clamp-1">{draft.heroSubtitle}</p>
+              </div>
+              {draft.heroImg?.trim() && (
+                <img
+                  src={draft.heroImg.trim()}
+                  alt="Hero Side Preview"
+                  className="w-16 h-12 rounded-lg object-cover border border-white/25 shrink-0"
+                />
+              )}
+            </div>
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs pt-1">
@@ -969,8 +1335,17 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
 
   const handleCopySql = async () => {
     try {
-      await navigator.clipboard.writeText(SUPABASE_SQL_SCHEMA);
-      onToast('Supabase SQL Schema copied to clipboard', 'success');
+      await navigator.clipboard.writeText(SUPABASE_FULL_WITH_STORAGE_SQL);
+      onToast('Full Supabase Schema + Storage Bucket SQL copied!', 'success');
+    } catch {
+      onToast('Copy failed — please select and copy manually', 'error');
+    }
+  };
+
+  const handleCopyStorageOnlySql = async () => {
+    try {
+      await navigator.clipboard.writeText(STORAGE_BUCKET_SQL);
+      onToast('Storage Bucket Auto-Link SQL copied!', 'success');
     } catch {
       onToast('Copy failed — please select and copy manually', 'error');
     }
@@ -1094,20 +1469,29 @@ export const AdminSupabaseTab: React.FC<AdminSupabaseTabProps> = ({
       </div>
 
       <div className="p-4 rounded-xl bg-slate-900 text-slate-100 space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-bold text-amber-400">
-            One-Time Supabase SQL Schema Setup (Run in Supabase SQL Editor)
+            One-Time Supabase SQL Schema + Auto-Link Storage Bucket (Run in SQL Editor)
           </span>
-          <button
-            type="button"
-            onClick={handleCopySql}
-            className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold"
-          >
-            Copy SQL
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyStorageOnlySql}
+              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+            >
+              Copy Bucket SQL Only
+            </button>
+            <button
+              type="button"
+              onClick={handleCopySql}
+              className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs font-bold"
+            >
+              Copy Full SQL
+            </button>
+          </div>
         </div>
         <pre className="text-[11px] font-mono text-slate-300 overflow-x-auto leading-relaxed">
-          {SUPABASE_SQL_SCHEMA}
+          {SUPABASE_FULL_WITH_STORAGE_SQL}
         </pre>
       </div>
     </div>

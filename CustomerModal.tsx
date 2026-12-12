@@ -1,12 +1,20 @@
 import React, { useState } from 'react';
 import {
+  Briefcase,
   Camera,
+  Check,
   CheckCircle2,
+  ChevronRight,
   Copy,
   ExternalLink,
+  Home,
   LogOut,
+  MapPin,
+  Package,
+  Plus,
   Share2,
   Star,
+  Trash2,
   Truck,
   UserCheck,
   X,
@@ -18,9 +26,13 @@ import {
   Product,
   ReturnPhotoPreview,
   ReturnRequest,
+  SavedCustomerAddress,
+  StructuredAddress,
   SupportTicket,
 } from '../types/store';
+import { EMPTY_STRUCTURED_ADDRESS } from '../data/defaults';
 import {
+  addDaysIso,
   buildCourierTrackingUrl,
   buildProductShareUrl,
   buildStoreBaseUrl,
@@ -29,6 +41,9 @@ import {
   copyTextToClipboard,
   formatDateIN,
   formatDateTimeIN,
+  formatDayMonthIN,
+  formatStructuredAddress,
+  formatWeekdayDateIN,
   getReturnEligibility,
   readFileAsDataUrl,
   shareWithFriend,
@@ -46,6 +61,10 @@ interface CustomerModalProps {
   tickets: SupportTicket[];
   returnRequests: ReturnRequest[];
   lifecycleConfig: LifecycleConfig;
+  savedAddresses?: SavedCustomerAddress[];
+  onSaveAddress?: (addr: StructuredAddress & { label?: string }) => void;
+  onDeleteAddress?: (addressId: string) => void;
+  onSelectSavedAddress?: (addr: SavedCustomerAddress) => void;
   onClose: () => void;
   onLogin: (user: CustomerUser) => void;
   onLogout: () => void;
@@ -60,6 +79,7 @@ interface CustomerModalProps {
     photos?: string[],
     orderId?: string
   ) => void;
+  onOpenProduct?: (product: Product) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -79,6 +99,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   tickets,
   returnRequests,
   lifecycleConfig,
+  savedAddresses = [],
+  onSaveAddress,
+  onDeleteAddress,
+  onSelectSavedAddress,
   onClose,
   onLogin,
   onLogout,
@@ -87,11 +111,16 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   onRaiseTicket,
   onSubmitReturnProof,
   onRateProduct,
+  onOpenProduct,
   onToast,
 }) => {
   const t = UI_DICT[lang];
   const [loginName, setLoginName] = useState('');
   const [loginPhone, setLoginPhone] = useState('');
+
+  const [showAddAddress, setShowAddAddress] = useState(false);
+  const [addrLabel, setAddrLabel] = useState<'Home' | 'Work' | 'Other'>('Home');
+  const [addrForm, setAddrForm] = useState<StructuredAddress>({ ...EMPTY_STRUCTURED_ADDRESS });
 
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -335,6 +364,252 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                   </button>
                 </div>
 
+                {/* Saved Addresses Section */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-white space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                      <MapPin className="w-4 h-4 text-brand" />
+                      <span>
+                        {t.savedAddressesTitle} ({savedAddresses.length})
+                      </span>
+                    </h4>
+                    {onSaveAddress && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!showAddAddress) {
+                            setAddrLabel('Home');
+                            setAddrForm({
+                              ...EMPTY_STRUCTURED_ADDRESS,
+                              contactName: user.name,
+                              contactPhone: user.phone,
+                            });
+                          }
+                          setShowAddAddress((v) => !v);
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center gap-1"
+                      >
+                        {showAddAddress ? (
+                          <span>{t.cancelBtn}</span>
+                        ) : (
+                          <>
+                            <Plus className="w-3 h-3" />
+                            <span>{t.addNewAddressBtn.replace(/^\+\s*/, '')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
+
+                  {showAddAddress && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            { id: 'Home', label: t.homeLabel },
+                            { id: 'Work', label: t.workLabel },
+                            { id: 'Other', label: t.otherLabel },
+                          ] as const
+                        ).map((chip) => (
+                          <button
+                            key={chip.id}
+                            type="button"
+                            onClick={() => setAddrLabel(chip.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                              addrLabel === chip.id
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {chip.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={addrForm.contactName}
+                          onChange={(e) =>
+                            setAddrForm((p) => ({ ...p, contactName: e.target.value }))
+                          }
+                          placeholder={t.receiverName}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        />
+                        <input
+                          type="tel"
+                          maxLength={10}
+                          value={addrForm.contactPhone}
+                          onChange={(e) =>
+                            setAddrForm((p) => ({
+                              ...p,
+                              contactPhone: e.target.value.replace(/[^0-9]/g, ''),
+                            }))
+                          }
+                          placeholder={t.mobile10Digit}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        value={addrForm.house}
+                        onChange={(e) => setAddrForm((p) => ({ ...p, house: e.target.value }))}
+                        placeholder={t.flatHouse}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
+
+                      <input
+                        type="text"
+                        value={addrForm.street}
+                        onChange={(e) => setAddrForm((p) => ({ ...p, street: e.target.value }))}
+                        placeholder={t.streetArea}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
+
+                      <input
+                        type="text"
+                        value={addrForm.landmark}
+                        onChange={(e) => setAddrForm((p) => ({ ...p, landmark: e.target.value }))}
+                        placeholder={t.landmarkOptional}
+                        className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={addrForm.city}
+                          onChange={(e) => setAddrForm((p) => ({ ...p, city: e.target.value }))}
+                          placeholder={t.cityTown}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        />
+                        <input
+                          type="text"
+                          value={addrForm.state}
+                          onChange={(e) => setAddrForm((p) => ({ ...p, state: e.target.value }))}
+                          placeholder={t.state}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        />
+                        <input
+                          type="text"
+                          maxLength={6}
+                          value={addrForm.pincode}
+                          onChange={(e) =>
+                            setAddrForm((p) => ({
+                              ...p,
+                              pincode: e.target.value.replace(/[^0-9]/g, ''),
+                            }))
+                          }
+                          placeholder={t.pincode6Digit}
+                          className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (
+                            !addrForm.contactName.trim() ||
+                            !/^\d{10}$/.test(addrForm.contactPhone.trim()) ||
+                            !addrForm.house.trim() ||
+                            !addrForm.street.trim() ||
+                            !addrForm.city.trim() ||
+                            !addrForm.state.trim() ||
+                            !/^\d{6}$/.test(addrForm.pincode.trim())
+                          ) {
+                            onToast(
+                              lang === 'hi'
+                                ? 'कृपया पूरा पता, 10-अंकों का मोबाइल और 6-अंकों का पिनकोड भरें'
+                                : 'Please complete all required address fields (10-digit mobile & 6-digit pincode)',
+                              'error'
+                            );
+                            return;
+                          }
+                          onSaveAddress?.({ ...addrForm, label: addrLabel });
+                          setShowAddAddress(false);
+                        }}
+                        className="w-full py-2.5 rounded-lg bg-brand text-white text-xs font-bold hover:opacity-95 transition"
+                      >
+                        {t.saveAddressBtn}
+                      </button>
+                    </div>
+                  )}
+
+                  {savedAddresses.length === 0 ? (
+                    !showAddAddress && (
+                      <p className="text-xs text-slate-500 bg-slate-50 rounded-xl p-3 border border-slate-200">
+                        {t.noSavedAddressesHint}
+                      </p>
+                    )
+                  ) : (
+                    <div className="space-y-2">
+                      {savedAddresses.map((sa, idx) => {
+                        const lbl = sa.label || 'Home';
+                        return (
+                          <div
+                            key={`${sa.id}-${idx}`}
+                            className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-start justify-between gap-2.5"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-extrabold text-slate-700">
+                                  {lbl.toLowerCase().includes('work') ? (
+                                    <Briefcase className="w-2.5 h-2.5 text-slate-500" />
+                                  ) : (
+                                    <Home className="w-2.5 h-2.5 text-slate-500" />
+                                  )}
+                                  {lbl}
+                                </span>
+                                {sa.isDefault && (
+                                  <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                    <CheckCircle2 className="w-2.5 h-2.5" />
+                                    {t.deliverHereTag}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs font-bold text-slate-900">
+                                {sa.contactName} · +91 {sa.contactPhone}
+                              </p>
+                              <p className="text-[11px] text-slate-600 leading-relaxed break-words">
+                                {formatStructuredAddress(sa)}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {onSelectSavedAddress && !sa.isDefault && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onSelectSavedAddress(sa);
+                                    onToast(
+                                      lang === 'hi'
+                                        ? 'यह पता डिलीवरी के लिए चुन लिया गया'
+                                        : 'Address selected for delivery',
+                                      'success'
+                                    );
+                                  }}
+                                  className="px-2 py-1 rounded-lg bg-white border border-slate-200 text-[10px] font-bold text-slate-700 hover:border-brand hover:text-brand"
+                                >
+                                  {lang === 'hi' ? 'चुनें' : 'Use'}
+                                </button>
+                              )}
+                              {onDeleteAddress && !sa.id.startsWith('ord-') && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteAddress(sa.id)}
+                                  aria-label="Delete saved address"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <h4 className="text-sm font-bold text-slate-900 mb-3">
                     {t.myOrdersReturnsInvoices}
@@ -346,7 +621,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                     </p>
                   ) : (
                     <div className="space-y-3">
-                      {myOrders.map((ord) => {
+                      {myOrders.map((ord, ordIdx) => {
                         const dateFmt = formatDateIN(ord.created_at);
                         const allowCancel = canCustomerCancelOrder(
                           ord,
@@ -385,7 +660,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
 
                         return (
                           <div
-                            key={ord.id}
+                            key={`${ord.id}-${ordIdx}`}
                             className="p-4 rounded-xl border border-slate-200 bg-white space-y-3 text-xs"
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -407,17 +682,35 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                               </span>
                             </div>
 
-                            {/* Items */}
+                            {/* Items (Clickable to re-open Product & Reviews) */}
                             <div className="space-y-1.5">
                               {ord.items.map((item, idx) => {
                                 const matchedProd = products.find(
                                   (p) => String(p.id) === String(item.id) || p.title === item.title
                                 );
                                 const imgSrc = item.image || matchedProd?.images?.[0] || '';
+                                const canOpenProd = Boolean(matchedProd && onOpenProduct);
                                 return (
-                                  <div
+                                  <button
+                                    type="button"
                                     key={`${item.id}-${idx}`}
-                                    className="flex items-center gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-2"
+                                    onClick={() => {
+                                      if (matchedProd && onOpenProduct) {
+                                        onOpenProduct(matchedProd);
+                                      } else {
+                                        onToast(
+                                          lang === 'hi'
+                                            ? 'यह प्रोडक्ट अभी स्टोर कैटलॉग में उपलब्ध नहीं है'
+                                            : 'This product is no longer in the live catalog',
+                                          'info'
+                                        );
+                                      }
+                                    }}
+                                    className={`w-full text-left flex items-center gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-2 transition ${
+                                      canOpenProd
+                                        ? 'hover:bg-slate-100 hover:border-slate-300 cursor-pointer group'
+                                        : 'cursor-default'
+                                    }`}
                                   >
                                     <SafeImage
                                       src={imgSrc}
@@ -425,7 +718,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                       className="w-12 h-12 rounded-lg object-contain p-0.5 border border-slate-200 bg-white shrink-0"
                                     />
                                     <div className="min-w-0 flex-1">
-                                      <p className="font-bold text-slate-800 text-xs leading-snug break-words">
+                                      <p className="font-bold text-slate-800 text-xs leading-snug break-words group-hover:text-brand transition">
                                         {item.title}
                                       </p>
                                       <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
@@ -436,8 +729,16 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                           ₹{item.price * item.qty}
                                         </strong>
                                       </p>
+                                      {canOpenProd && (
+                                        <p className="text-[10px] font-semibold text-brand mt-0.5">
+                                          {t.viewProductReviewsHint}
+                                        </p>
+                                      )}
                                     </div>
-                                  </div>
+                                    {canOpenProd && (
+                                      <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-brand group-hover:translate-x-0.5 transition shrink-0" />
+                                    )}
+                                  </button>
                                 );
                               })}
                             </div>
@@ -452,16 +753,59 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                               </p>
                             </div>
 
-                            {/* Live Order Progress & Courier Tracking */}
+                            {/* Live Order Progress & Dated Milestone Stepper */}
                             {ord.status !== 'Cancelled' && (() => {
-                              const stepIdx =
-                                ord.status === 'Pending'
-                                  ? 1
-                                  : ord.status === 'Confirmed'
-                                  ? 2
-                                  : ord.status === 'Shipped'
-                                  ? 3
-                                  : 4;
+                              const baseIso = ord.created_at || new Date().toISOString();
+                              const shippedIso = ord.shipped_at || addDaysIso(baseIso, 2);
+                              const estDeliveryIso = ord.delivered_at || addDaysIso(baseIso, 5);
+                              const orderedDate = formatDayMonthIN(baseIso);
+                              const shippedDate = formatDayMonthIN(shippedIso);
+                              const outDate = formatDayMonthIN(estDeliveryIso);
+                              const deliveryDate = formatDayMonthIN(estDeliveryIso);
+                              const deliveryHeadlineDate = formatWeekdayDateIN(estDeliveryIso);
+
+                              const isDelivered =
+                                ord.status === 'Delivered' ||
+                                ord.status === 'Return Requested' ||
+                                ord.status === 'Return Approved';
+                              const isShipped = ord.status === 'Shipped';
+                              const isConfirmed = ord.status === 'Confirmed';
+
+                              const completedNodes = isDelivered
+                                ? 4
+                                : isShipped
+                                ? 2
+                                : 1;
+                              const barFillPct = isDelivered
+                                ? 100
+                                : isShipped
+                                ? 62
+                                : isConfirmed
+                                ? 28
+                                : 14;
+
+                              const statusHead = isDelivered
+                                ? t.orderDeliveredHead
+                                : isShipped
+                                ? t.orderShippedHead
+                                : isConfirmed
+                                ? t.orderConfirmedHead
+                                : t.orderPlacedHead;
+
+                              const bubbleLabel = isDelivered
+                                ? t.bubbleDelivered
+                                : isShipped
+                                ? t.bubbleShipped
+                                : isConfirmed
+                                ? t.bubbleConfirmed
+                                : t.bubblePending;
+
+                              const bubblePosClass = isDelivered
+                                ? 'right-1'
+                                : isShipped
+                                ? 'left-1/2 -translate-x-1/2'
+                                : 'left-1';
+
                               const trackUrl = buildCourierTrackingUrl(
                                 ord.courier_name,
                                 ord.tracking_id,
@@ -471,49 +815,110 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                 ord.courier_name || ord.tracking_id || ord.tracking_url
                               );
 
+                              const milestones = [
+                                { label: t.stepOrdered, date: orderedDate },
+                                { label: t.stepShipped, date: shippedDate },
+                                { label: t.stepOutForDelivery, date: outDate },
+                                { label: t.stepDelivered, date: deliveryDate },
+                              ];
+
                               return (
-                                <div className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2.5">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="text-[11px] font-extrabold text-sky-950 inline-flex items-center gap-1.5">
-                                      <Truck className="w-3.5 h-3.5 text-sky-700" />
-                                      <span>{t.liveOrderTracking}</span>
-                                    </span>
+                                <div className="p-3.5 rounded-xl bg-slate-50/90 border border-slate-200 space-y-3">
+                                  {/* Summary Headline Row */}
+                                  <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2.5 min-w-0">
+                                      <div className="relative w-9 h-9 rounded-lg bg-amber-100/90 border border-amber-200 flex items-center justify-center shrink-0">
+                                        <Package className="w-4 h-4 text-amber-700" />
+                                        <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-xs">
+                                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                        </span>
+                                      </div>
+                                      <div className="min-w-0">
+                                        <p className="text-xs font-extrabold text-slate-900 leading-tight">
+                                          {statusHead}
+                                        </p>
+                                        <p className="text-[11px] font-medium text-slate-600 mt-0.5">
+                                          {isDelivered ? t.deliveredOnPrefix : t.deliveryByPrefix}{' '}
+                                          <strong className="text-slate-800">
+                                            {deliveryHeadlineDate}
+                                          </strong>
+                                        </p>
+                                      </div>
+                                    </div>
                                     {ord.shipped_at && (
-                                      <span className="text-[10px] font-semibold text-sky-800">
+                                      <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md shrink-0">
                                         {t.dispatched} {formatDateTimeIN(ord.shipped_at)}
                                       </span>
                                     )}
                                   </div>
 
-                                  <div className="grid grid-cols-4 gap-1 text-center text-[10px] font-bold">
-                                    {[
-                                      t.stepOrdered,
-                                      t.stepConfirmed,
-                                      t.stepShipped,
-                                      t.stepDelivered,
-                                    ].map((label, idx) => {
-                                      const active = idx + 1 <= stepIdx;
-                                      return (
-                                        <div key={label} className="space-y-1">
+                                  {/* Floating Callout Bubble */}
+                                  <div className="relative pt-8 pb-0.5">
+                                    <div
+                                      className={`absolute top-0 ${bubblePosClass} z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 text-white text-[11px] font-bold shadow-md`}
+                                    >
+                                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                                      <span className="whitespace-nowrap">{bubbleLabel}</span>
+                                      <span
+                                        aria-hidden="true"
+                                        className="w-2 h-2 bg-slate-800 rotate-45 absolute -bottom-1 left-5"
+                                      />
+                                    </div>
+
+                                    {/* Track Line & Moving Truck */}
+                                    <div className="relative px-[12.5%]">
+                                      <div className="relative h-1 bg-slate-200 rounded-full">
+                                        <div
+                                          className="absolute inset-y-0 left-0 bg-emerald-600 rounded-full transition-all duration-300"
+                                          style={{ width: `${barFillPct}%` }}
+                                        />
+                                        {!isDelivered && (
                                           <div
-                                            className={`h-1.5 rounded-full ${
-                                              active ? 'bg-emerald-600' : 'bg-slate-200'
-                                            }`}
-                                          />
-                                          <span
-                                            className={
-                                              active ? 'text-emerald-800' : 'text-slate-400'
-                                            }
+                                            className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 bg-white px-1 py-0.5 rounded-md border border-sky-200 shadow-xs transition-all duration-300"
+                                            style={{ left: `${barFillPct}%` }}
                                           >
-                                            {label}
-                                          </span>
-                                        </div>
-                                      );
-                                    })}
+                                            <Truck className="w-3 h-3 text-sky-600" />
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {/* 4 Circular Milestone Nodes + Labels + Dates */}
+                                    <div className="grid grid-cols-4 gap-1 -mt-2.5 relative z-10">
+                                      {milestones.map((m, idx) => {
+                                        const done = idx < completedNodes;
+                                        return (
+                                          <div
+                                            key={`${m.label}-${idx}`}
+                                            className="flex flex-col items-center text-center min-w-0"
+                                          >
+                                            <div
+                                              className={`w-4 h-4 rounded-full flex items-center justify-center border-2 border-white shadow-xs ${
+                                                done
+                                                  ? 'bg-emerald-600 text-white'
+                                                  : 'bg-slate-300 text-white'
+                                              }`}
+                                            >
+                                              <Check className="w-2.5 h-2.5 stroke-[3]" />
+                                            </div>
+                                            <span
+                                              className={`text-[10px] font-bold leading-tight mt-1.5 ${
+                                                done ? 'text-slate-900' : 'text-slate-600'
+                                              }`}
+                                            >
+                                              {m.label}
+                                            </span>
+                                            <span className="text-[10px] font-medium text-slate-500 mt-0.5 tabular-nums">
+                                              {m.date}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
                                   </div>
 
                                   {hasTracking ? (
-                                    <div className="p-2.5 rounded-xl bg-white border border-sky-200 flex flex-wrap items-center justify-between gap-2">
+                                    <div className="p-2.5 rounded-xl bg-white border border-slate-200 flex flex-wrap items-center justify-between gap-2">
                                       <div className="space-y-0.5 text-[11px]">
                                         {ord.courier_name && (
                                           <p className="text-slate-700">
@@ -690,9 +1095,9 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                             {/* Support Ticket Replies */}
                             {orderTickets.length > 0 && (
                               <div className="space-y-1.5">
-                                {orderTickets.map((tkt) => (
+                                {orderTickets.map((tkt, idx) => (
                                   <div
-                                    key={tkt.id}
+                                    key={`${tkt.id}-${idx}`}
                                     className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
                                       tkt.adminReply
                                         ? 'bg-sky-50 border-sky-200 text-sky-950'
@@ -793,12 +1198,12 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                         onChange={(e) => setRateProductId(e.target.value)}
                                         className="w-full px-2.5 py-1.5 rounded-lg border border-amber-300 bg-white font-semibold"
                                       >
-                                        {reviewableProducts.map((rp) => {
+                                        {reviewableProducts.map((rp, idx) => {
                                           const done = (rp.reviews || []).some(
                                             (r) => String(r.orderId || '') === String(ord.id)
                                           );
                                           return (
-                                            <option key={rp.id} value={rp.id}>
+                                            <option key={`${rp.id}-${idx}`} value={rp.id}>
                                               {rp.title} {done ? `(${t.alreadyReviewedTag})` : ''}
                                             </option>
                                           );
@@ -1234,7 +1639,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         {photoLabels.map((lbl, idx) => (
                           <div
-                            key={lbl}
+                            key={`${lbl}-${idx}`}
                             className="p-2.5 rounded-xl border border-slate-200 bg-slate-50"
                           >
                             <label className="block font-bold text-slate-800 text-[11px] mb-1">

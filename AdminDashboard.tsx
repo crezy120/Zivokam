@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Bell,
+  BellRing,
   ChevronLeft,
   ChevronRight,
   Lock,
@@ -17,6 +20,7 @@ import {
   OrderStatus,
   Product,
   ReturnRequest,
+  StockNotifyMap,
   StoreSettings,
   SupportTicket,
   VisitedCustomer,
@@ -138,6 +142,7 @@ interface AdminDashboardProps {
   returnRequests: ReturnRequest[];
   tickets: SupportTicket[];
   visitedCustomers: VisitedCustomer[];
+  stockNotifyRequests?: StockNotifyMap;
   supabaseUrl: string;
   supabaseKey: string;
   cloudConnected: boolean;
@@ -165,6 +170,8 @@ interface AdminDashboardProps {
     product: Omit<Product, 'id' | 'reviews'>,
     editId?: string
   ) => Promise<boolean> | boolean | void;
+  onQuickRestock: (productId: string, newStock: number) => Promise<boolean> | void;
+  onClearStockNotify?: (productId: string) => void;
   onDeleteProduct: (productId: string) => void;
   onAddCoupon: (coupon: CouponCode) => void;
   onToggleCoupon: (code: string) => void;
@@ -188,11 +195,27 @@ interface AdminDashboardProps {
   onConnectSupabase: (url: string, key: string) => Promise<void>;
   onPushToCloud: () => Promise<void>;
   onPullFromCloud: () => Promise<void>;
+  onUploadMedia?: (
+    file: File,
+    folder?: string,
+    maxDim?: number
+  ) => Promise<{
+    url: string;
+    viaCloud: boolean;
+    bucketSetupNeeded?: boolean;
+    errorMsg?: string;
+  }>;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
   const [activeTab, setActiveTab] = useState<AdminTabKey>('orders');
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? window.Notification.permission
+      : 'unsupported'
+  );
 
   // Modals for Admin Cancel, Approve Return, Reject Return, Proof Photo Zoom
   const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
@@ -240,9 +263,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
     props.onUpdateOrderStatus(orderId, newStatus);
   };
 
+  const outOfStockProducts = props.products.filter((p) => Number(p.stock) <= 0);
+  const lowStockProducts = props.products.filter(
+    (p) => Number(p.stock) > 0 && Number(p.stock) <= 5
+  );
+  const notifyMap = props.stockNotifyRequests || {};
+  const totalInterestedCount = Object.values(notifyMap).reduce((s, list) => s + list.length, 0);
+  const stockAlertCount = outOfStockProducts.length + lowStockProducts.length;
+
+  const handleEnableWebNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      props.onToast('Browser notifications are not supported on this browser.', 'info');
+      return;
+    }
+    let isEmbeddedPreview = false;
+    try {
+      isEmbeddedPreview = window.self !== window.top;
+    } catch {
+      isEmbeddedPreview = true;
+    }
+    try {
+      const perm = await window.Notification.requestPermission();
+      setNotifPerm(perm);
+      if (perm === 'granted') {
+        props.onToast('Web Stock Alerts enabled! You will be alerted when items hit 0 stock.', 'success');
+        new window.Notification(`${props.settings.storeName} Stock Alerts Active`, {
+          body:
+            outOfStockProducts.length > 0
+              ? `${outOfStockProducts.length} item(s) currently Out of Stock.`
+              : 'You will get instant alerts whenever any item goes Out of Stock.',
+        });
+      } else if (isEmbeddedPreview) {
+        props.onToast(
+          'Preview window blocks browser popups. Open your live Vercel URL directly to turn on Chrome/Phone alerts — in-app Stock Bell & red alerts still work automatically!',
+          'info'
+        );
+      } else {
+        props.onToast(
+          'Browser notifications are blocked in browser site settings (click the lock icon in the address bar to Allow). In-app Stock Bell alerts still work!',
+          'info'
+        );
+      }
+    } catch {
+      props.onToast(
+        isEmbeddedPreview
+          ? 'Open your live site directly (not Preview) to allow device notifications.'
+          : 'Could not enable browser notifications.',
+        'info'
+      );
+    }
+  };
+
   const tabs: Array<{ key: AdminTabKey; label: string }> = [
     { key: 'orders', label: 'Orders & Excel Export' },
-    { key: 'products', label: 'Products & Catalog' },
+    {
+      key: 'products',
+      label:
+        outOfStockProducts.length > 0
+          ? `Products & Catalog (${outOfStockProducts.length} Out)`
+          : 'Products & Catalog',
+    },
     {
       key: 'reviews',
       label:
@@ -280,7 +360,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 relative">
+            <button
+              type="button"
+              onClick={() => setAlertsOpen((prev) => !prev)}
+              className={`relative px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                outOfStockProducts.length > 0
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500 animate-pulse'
+                  : stockAlertCount > 0
+                  ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+              }`}
+              title="View Stock Alerts & Web Notifications"
+            >
+              {stockAlertCount > 0 ? (
+                <BellRing className="w-3.5 h-3.5" />
+              ) : (
+                <Bell className="w-3.5 h-3.5" />
+              )}
+              <span>Stock Alerts</span>
+              {stockAlertCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-white text-slate-900 text-[10px] font-extrabold tabular-nums">
+                  {stockAlertCount}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
@@ -307,6 +411,120 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
               <LogOut className="w-3.5 h-3.5" />
               <span>Exit Admin</span>
             </button>
+
+            {alertsOpen && (
+              <div className="absolute right-0 top-12 z-50 w-80 sm:w-96 bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
+                <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+                  <span className="font-extrabold">Inventory &amp; Out-of-Stock Alerts</span>
+                  <button
+                    type="button"
+                    onClick={() => setAlertsOpen(false)}
+                    className="p-1 rounded hover:bg-white/10"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-600">
+                    Web Push Alerts:
+                  </span>
+                  {notifPerm === 'granted' ? (
+                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                      Enabled on This Device
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleEnableWebNotifications()}
+                      className="px-2.5 py-1 rounded-lg bg-brand text-white font-bold text-[11px]"
+                    >
+                      Enable Browser Alerts
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
+                  {totalInterestedCount > 0 && (
+                    <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-200 flex items-center justify-between gap-2 text-[11px] font-bold text-indigo-900">
+                      <span>🔔 {totalInterestedCount} Customer Notify Request(s)</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveTab('products');
+                          setAlertsOpen(false);
+                        }}
+                        className="underline text-indigo-700"
+                      >
+                        View List
+                      </button>
+                    </div>
+                  )}
+                  {stockAlertCount === 0 ? (
+                    <p className="p-4 text-center text-slate-500 font-medium">
+                      All products are well stocked!
+                    </p>
+                  ) : (
+                    <>
+                      {outOfStockProducts.map((p, idx) => {
+                        const waitCount = notifyMap[p.id]?.length || 0;
+                        return (
+                          <div key={`${p.id}-${idx}`} className="p-3 bg-rose-50/70 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase">
+                                  Out of Stock (0)
+                                </span>
+                                {waitCount > 0 && (
+                                  <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">
+                                    {waitCount} Interested
+                                  </span>
+                                )}
+                              </div>
+                              <p className="font-bold text-slate-900 truncate mt-1">{p.title}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void props.onQuickRestock(p.id, 50)}
+                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shrink-0"
+                            >
+                              +50 Stock
+                            </button>
+                          </div>
+                        );
+                      })}
+                      {lowStockProducts.map((p, idx) => (
+                        <div key={`${p.id}-${idx}`} className="p-3 bg-amber-50/60 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold uppercase">
+                              Low Stock ({p.stock} left)
+                            </span>
+                            <p className="font-bold text-slate-900 truncate mt-1">{p.title}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void props.onQuickRestock(p.id, Number(p.stock) + 50)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] shrink-0"
+                          >
+                            +50 Stock
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <div className="p-2.5 bg-slate-50 border-t border-slate-200 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('products');
+                      setAlertsOpen(false);
+                    }}
+                    className="text-brand font-bold hover:underline"
+                  >
+                    Open Products &amp; Catalog →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -333,6 +551,45 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 pt-6 space-y-6">
+        {/* Out-of-Stock Sticky Alert Strip */}
+        {outOfStockProducts.length > 0 && (
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-start sm:items-center gap-2.5 text-xs text-rose-950">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <p className="font-extrabold">
+                  {outOfStockProducts.length} Product{outOfStockProducts.length > 1 ? 's' : ''} Out of Stock!
+                </p>
+                <p className="text-[11px] text-rose-800">
+                  {outOfStockProducts
+                    .slice(0, 3)
+                    .map((p) => p.title)
+                    .join(', ')}
+                  {outOfStockProducts.length > 3 ? ` +${outOfStockProducts.length - 3} more` : ''}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {notifPerm !== 'granted' && notifPerm !== 'unsupported' && (
+                <button
+                  type="button"
+                  onClick={() => void handleEnableWebNotifications()}
+                  className="px-3 py-1.5 rounded-xl bg-white border border-rose-300 text-rose-800 font-bold text-xs hover:bg-rose-100"
+                >
+                  Enable Web Alerts
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('products')}
+                className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+              >
+                Restock Now →
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* 5 KPI Cards */}
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4 tabular-nums">
           <div className="bg-white p-4 rounded-2xl border border-slate-200">
@@ -388,12 +645,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
           <AdminCatalogTab
             categories={props.categories}
             products={props.products}
+            stockNotifyRequests={notifyMap}
+            cloudConnected={props.cloudConnected}
+            onUploadMedia={props.onUploadMedia}
             onAddCategory={props.onAddCategory}
             onUpdateCategoryEmoji={props.onUpdateCategoryEmoji}
             onRemoveCategory={props.onRemoveCategory}
             onAddSubcategory={props.onAddSubcategory}
             onRemoveSubcategory={props.onRemoveSubcategory}
             onSaveProduct={props.onSaveProduct}
+            onQuickRestock={props.onQuickRestock}
+            onClearStockNotify={props.onClearStockNotify}
             onDeleteProduct={props.onDeleteProduct}
             onToast={props.onToast}
           />
@@ -442,7 +704,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
         )}
 
         {activeTab === 'editor' && (
-          <AdminStoreEditorTab settings={props.settings} onSaveSettings={props.onSaveSettings} />
+          <AdminStoreEditorTab
+            settings={props.settings}
+            cloudConnected={props.cloudConnected}
+            onUploadMedia={props.onUploadMedia}
+            onSaveSettings={props.onSaveSettings}
+            onToast={props.onToast}
+          />
         )}
 
         {activeTab === 'customers' && (

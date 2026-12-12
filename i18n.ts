@@ -97,7 +97,8 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
   const isLegacyOrDefaultAnnouncement =
     settings.announcement.includes('Sab Kuch Wholesale Rate Par') ||
     settings.announcement ===
-      'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on ₹299+';
+      'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on ₹299+' ||
+    settings.announcement.includes('Use Code [c=#4ade80]**ZIVOKAM10**[/c]');
 
   const isLegacyOrDefaultHeroTitle =
     settings.heroTitle.includes('Sab Kuch Wholesale Rate Par') ||
@@ -115,9 +116,7 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
     return {
       ...settings,
       announcement: isLegacyOrDefaultAnnouncement
-        ? codMin <= 0
-          ? 'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on All Orders'
-          : `Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on ₹${codMin}+`
+        ? 'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! Use Code [c=#4ade80]**ZIVOKAM10**[/c] for Instant Discount!'
         : settings.announcement,
       heroTitle: isLegacyOrDefaultHeroTitle
         ? 'Everything at Wholesale Rates — Starting at ₹9!'
@@ -154,10 +153,15 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
         ? 'भारत का ₹9 होलसेल और रिटेल मार्ट'
         : settings.storeTagline,
     announcement: isLegacyOrDefaultAnnouncement
-      ? codMin <= 0
-        ? 'सब कुछ होलसेल रेट पर — ₹9, ₹29, ₹49 डील्स लाइव! सभी ऑर्डर पर COD उपलब्ध'
-        : `सब कुछ होलसेल रेट पर — ₹9, ₹29, ₹49 डील्स लाइव! ₹${codMin}+ ऑर्डर पर COD उपलब्ध`
+      ? 'सब कुछ होलसेल रेट पर — ₹9, ₹29, ₹49 डील्स लाइव! तुरंत छूट के लिए कोड [c=#4ade80]**ZIVOKAM10**[/c] लगाएं!'
       : settings.announcement,
+    promoBannerText:
+      !settings.promoBannerText ||
+      settings.promoBannerText.includes('Apply Promo Code [c=#fde047]**ZIVOKAM10**[/c]')
+        ? settings.promoBannerText === ''
+          ? ''
+          : '🔥 नया ऑफर: चेकआउट पर प्रोमो कोड [c=#fde047]**ZIVOKAM10**[/c] (₹10 छूट) या [c=#4ade80]**BULK50**[/c] (₹399+ पर ₹50 छूट) लगाएं!'
+        : settings.promoBannerText,
     heroBadge:
       settings.heroBadge === "India's #1 Budget Wholesale Store"
         ? 'भारत का #1 बजट होलसेल स्टोर'
@@ -373,18 +377,36 @@ export const UI_DICT = {
     cityTown: 'City / Town *',
     state: 'State *',
     pincode6Digit: '6-Digit Pincode *',
+    savedAddressesTitle: 'Saved Addresses',
+    addNewAddressBtn: '+ Add New Address',
+    saveAddressBtn: 'Save & Use Address',
+    addressSavedMsg: 'Address saved to your mobile number!',
+    addressDeletedMsg: 'Saved address removed',
+    deliverHereTag: 'Selected',
+    homeLabel: 'Home',
+    workLabel: 'Work',
+    otherLabel: 'Other',
+    noSavedAddressesHint: 'No saved addresses yet. Add one below — it will stay saved with your mobile number.',
+    cancelBtn: 'Cancel',
+    notifyMeBtn: 'Notify Me',
+    notifyMeLongBtn: 'Notify Me When Back in Stock',
+    notifyMeSavedBtn: 'Notified ✓ Alert Set',
+    notifyMeModalTitle: 'Get Back-in-Stock Alert',
+    notifyMeModalHint: 'Enter your Name & 10-digit Mobile — we will alert you as soon as this item is back in stock!',
+    notifyMeSubmitBtn: 'Save & Notify Me',
+    notifyMeSuccessMsg: 'Alert set! We noted your interest and will notify you when restocked.',
     applyCouponCode: 'Apply Coupon Code',
     applyBtn: 'Apply',
     invalidCoupon: 'Invalid or inactive coupon code.',
     minOrderCoupon: (min: number, code: string) => `Minimum order ₹${min} required for ${code}.`,
     appliedCouponMsg: (code: string, disc: number) => `Applied ${code}: ₹${disc} off!`,
     upiOnlyCouponErr: (code: string) =>
-      `${code} is valid only on Online UPI payments. Select UPI QR mode to apply it.`,
-    upiOnlyCouponTag: 'Online UPI Only',
+      `${code} is valid only on Online Payment (UPI / Cards / NetBanking). Select Online Payment to apply it.`,
+    upiOnlyCouponTag: 'Online Payment Only',
     upiCouponHint: (code: string, disc: number) =>
-      `Pay online via UPI & save ₹${disc} extra using ${code}`,
+      `Pay online via Razorpay & save ₹${disc} extra using ${code}`,
     codPausedUpiCoupon: (code: string, disc: number) =>
-      `${code} (₹${disc} OFF) works on Online UPI only — not valid on COD.`,
+      `${code} (₹${disc} OFF) works on Online Payment only — not valid on COD.`,
     itemsSubtotal: 'Items Subtotal',
     shippingCharge: 'Shipping Charge',
     free: 'FREE',
@@ -392,8 +414,8 @@ export const UI_DICT = {
     couponDiscount: 'Coupon Discount',
     payableAmount: 'Payable Amount',
     selectPaymentMode: 'Select Payment Mode',
-    upiQrPayment: 'UPI QR Payment',
-    upiQrHint: 'Scan dynamic QR for exact amount & enter UTR ID',
+    upiQrPayment: 'Online Payment (Razorpay)',
+    upiQrHint: 'Pay securely with UPI, GPay, PhonePe, Paytm, Cards or NetBanking — instant order confirmation',
     enterUtrLabel: 'Enter UPI UTR / Transaction Reference ID *',
     codLabel: 'Cash on Delivery (COD)',
     unlocked: 'Unlocked',
@@ -403,6 +425,7 @@ export const UI_DICT = {
     codIneligibleText: (amt: number) => `Add ₹${amt} more to enable COD`,
     placingOrder: 'Placing Order...',
     placeOrder: 'Place Order',
+    payOnlineBtn: 'Pay & Place Order',
     // UPI QR
     payExact: 'Pay Exact:',
     scanAndPay: 'Scan & Pay',
@@ -437,7 +460,22 @@ export const UI_DICT = {
     stepOrdered: 'Ordered',
     stepConfirmed: 'Confirmed',
     stepShipped: 'Shipped',
-    stepDelivered: 'Delivered',
+    stepOutForDelivery: 'Out for Delivery',
+    stepDelivered: 'Delivery',
+    orderPlacedHead: 'Order Placed',
+    orderConfirmedHead: 'Order Confirmed',
+    orderShippedHead: 'Order Shipped',
+    orderDeliveredHead: 'Delivered',
+    deliveryByPrefix: 'Delivery by',
+    deliveredOnPrefix: 'Delivered on',
+    bubblePending: 'Order Received!',
+    bubbleConfirmed: 'Shipping Soon!',
+    bubbleShipped: 'On the Way!',
+    bubbleDelivered: 'Delivered!',
+    viewProductReviewsHint: 'Tap item to view product & reviews',
+    similarProductsTitle: 'Similar Products',
+    relatedProductsTitle: 'People Also Viewed · More Variety',
+    relatedProductsHint: 'Explore similar designs, variants & matching deals',
     deliveryAppCourier: 'Delivery App / Courier:',
     trackingAwbId: 'Tracking / AWB ID:',
     trackingCopied: 'Tracking ID copied!',
@@ -649,6 +687,24 @@ export const UI_DICT = {
     cityTown: 'शहर / कस्बा *',
     state: 'राज्य *',
     pincode6Digit: '6-अंकों का पिनकोड *',
+    savedAddressesTitle: 'सहेजे गए पते (Saved Addresses)',
+    addNewAddressBtn: '+ नया पता जोड़ें',
+    saveAddressBtn: 'पता सेव करें और चुनें',
+    addressSavedMsg: 'पता आपके मोबाइल नंबर पर सेव हो गया!',
+    addressDeletedMsg: 'सहेजा गया पता हटाया गया',
+    deliverHereTag: 'चुना गया',
+    homeLabel: 'घर (Home)',
+    workLabel: 'ऑफिस (Work)',
+    otherLabel: 'अन्य (Other)',
+    noSavedAddressesHint: 'अभी कोई पता सेव नहीं है। नीचे नया पता भरें — यह आपके मोबाइल नंबर पर सेव रहेगा।',
+    cancelBtn: 'रद्द करें',
+    notifyMeBtn: 'स्टॉक आने पर बताएं',
+    notifyMeLongBtn: 'स्टॉक आने पर नोटिफाई करें (Notify Me)',
+    notifyMeSavedBtn: 'अलर्ट सेट हो गया ✓',
+    notifyMeModalTitle: 'स्टॉक आने का अलर्ट पाएं',
+    notifyMeModalHint: 'अपना नाम और 10-अंकों का मोबाइल नंबर डालें — यह प्रोडक्ट स्टॉक में आते ही आपको सूचना मिल जाएगी!',
+    notifyMeSubmitBtn: 'सेव करें और अलर्ट पाएं',
+    notifyMeSuccessMsg: 'आपकी रुचि दर्ज हो गई है! स्टॉक आते ही आपको अलर्ट मिलेगा।',
     applyCouponCode: 'कूपन कोड लागू करें',
     applyBtn: 'लागू करें',
     invalidCoupon: 'अमान्य या निष्क्रिय कूपन कोड।',
@@ -656,12 +712,12 @@ export const UI_DICT = {
       `${code} के लिए न्यूनतम ऑर्डर ₹${min} होना चाहिए।`,
     appliedCouponMsg: (code: string, disc: number) => `${code} लागू हुआ: ₹${disc} की छूट!`,
     upiOnlyCouponErr: (code: string) =>
-      `${code} कूपन केवल ऑनलाइन UPI पेमेंट पर लागू होता है। छूट पाने के लिए UPI QR चुनें।`,
-    upiOnlyCouponTag: 'केवल ऑनलाइन UPI',
+      `${code} कूपन केवल ऑनलाइन पेमेंट (UPI / कार्ड / नेटबैंकिंग) पर लागू होता है। छूट पाने के लिए ऑनलाइन पेमेंट चुनें।`,
+    upiOnlyCouponTag: 'केवल ऑनलाइन पेमेंट',
     upiCouponHint: (code: string, disc: number) =>
-      `UPI से ऑनलाइन पेमेंट करें और ${code} से ₹${disc} अतिरिक्त बचाएं`,
+      `Razorpay से ऑनलाइन पेमेंट करें और ${code} से ₹${disc} अतिरिक्त बचाएं`,
     codPausedUpiCoupon: (code: string, disc: number) =>
-      `${code} (₹${disc} छूट) केवल ऑनलाइन UPI पर वैध है — COD पर लागू नहीं होगा।`,
+      `${code} (₹${disc} छूट) केवल ऑनलाइन पेमेंट पर वैध है — COD पर लागू नहीं होगा।`,
     itemsSubtotal: 'प्रोडक्ट कुल मूल्य',
     shippingCharge: 'शिपिंग शुल्क',
     free: 'मुफ़्त',
@@ -669,8 +725,8 @@ export const UI_DICT = {
     couponDiscount: 'कूपन छूट',
     payableAmount: 'कुल देय राशि',
     selectPaymentMode: 'भुगतान का माध्यम चुनें',
-    upiQrPayment: 'UPI QR भुगतान',
-    upiQrHint: 'सटीक राशि के लिए QR स्कैन करें और UTR नंबर दर्ज करें',
+    upiQrPayment: 'ऑनलाइन पेमेंट (Razorpay)',
+    upiQrHint: 'UPI, GPay, PhonePe, Paytm, कार्ड या नेटबैंकिंग से सुरक्षित भुगतान — तुरंत ऑर्डर कन्फर्म',
     enterUtrLabel: 'UPI UTR / ट्रांजेक्शन रेफरेंस नंबर दर्ज करें *',
     codLabel: 'कैश ऑन डिलीवरी (COD)',
     unlocked: 'उपलब्ध',
@@ -680,6 +736,7 @@ export const UI_DICT = {
     codIneligibleText: (amt: number) => `COD चालू करने के लिए ₹${amt} का और सामान जोड़ें`,
     placingOrder: 'ऑर्डर बुक हो रहा है...',
     placeOrder: 'ऑर्डर कन्फर्म करें',
+    payOnlineBtn: 'पेमेंट करें और ऑर्डर कन्फर्म करें',
     // UPI QR
     payExact: 'सटीक भुगतान:',
     scanAndPay: 'स्कैन और पे',
@@ -714,7 +771,22 @@ export const UI_DICT = {
     stepOrdered: 'ऑर्डर हुआ',
     stepConfirmed: 'कन्फर्म',
     stepShipped: 'शिप्ड',
-    stepDelivered: 'डिलीवर',
+    stepOutForDelivery: 'डिलीवरी के लिए निकला',
+    stepDelivered: 'डिलीवरी',
+    orderPlacedHead: 'ऑर्डर प्राप्त हुआ',
+    orderConfirmedHead: 'ऑर्डर कन्फर्म हो गया',
+    orderShippedHead: 'ऑर्डर शिप हो गया',
+    orderDeliveredHead: 'डिलीवर हो गया',
+    deliveryByPrefix: 'अनुमानित डिलीवरी:',
+    deliveredOnPrefix: 'डिलीवरी दिनांक:',
+    bubblePending: 'ऑर्डर मिला!',
+    bubbleConfirmed: 'जल्द शिप होगा!',
+    bubbleShipped: 'रास्ते में है!',
+    bubbleDelivered: 'डिलीवर हुआ!',
+    viewProductReviewsHint: 'प्रोडक्ट और अपना रिव्यू देखने के लिए टैप करें',
+    similarProductsTitle: 'मिलते-जुलते प्रोडक्ट (Similar Products)',
+    relatedProductsTitle: 'इसी से जुड़े और वैरायटी प्रोडक्ट',
+    relatedProductsHint: 'बेहतर विकल्प और मिलते-जुलते प्रोडक्ट्स देखें',
     deliveryAppCourier: 'डिलीवरी ऐप / कूरियर:',
     trackingAwbId: 'ट्रैकिंग / AWB आईडी:',
     trackingCopied: 'ट्रैकिंग आईडी कॉपी हो गई!',

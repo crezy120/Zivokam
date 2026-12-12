@@ -203,8 +203,8 @@ export const AdminReviewsTab: React.FC<AdminReviewsTabProps> = ({
                   onChange={(e) => setNewProdId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold"
                 >
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
+                  {products.map((p, idx) => (
+                    <option key={`${p.id}-${idx}`} value={p.id}>
                       {p.title}
                     </option>
                   ))}
@@ -324,9 +324,9 @@ export const AdminReviewsTab: React.FC<AdminReviewsTabProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-            {filteredReviews.map((r) => (
+            {filteredReviews.map((r, idx) => (
               <div
-                key={`${r.productId}-${r.id || r.reviewIndex}`}
+                key={`${r.productId}-${r.id || 'rev'}-${r.reviewIndex}-${idx}`}
                 className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-3"
               >
                 <div className="space-y-2.5">

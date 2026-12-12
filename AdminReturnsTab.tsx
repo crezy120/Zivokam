@@ -63,12 +63,12 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           <p className="text-xs text-slate-500 py-3">No return proof requests submitted yet.</p>
         ) : (
           <div className="space-y-3">
-            {returnRequests.map((r) => {
+            {returnRequests.map((r, idx) => {
               const ord = orders.find((o) => String(o.id) === String(r.orderId));
               const items = ord?.items || [];
               return (
                 <div
-                  key={r.id}
+                  key={`${r.id}-${idx}`}
                   className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -249,12 +249,12 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           </p>
         ) : (
           <div className="space-y-2.5">
-            {tickets.map((t) => {
+            {tickets.map((t, idx) => {
               const draftVal =
                 replyDrafts[t.id] !== undefined ? replyDrafts[t.id] : t.adminReply || '';
               return (
                 <div
-                  key={t.id}
+                  key={`${t.id}-${idx}`}
                   className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -338,9 +338,9 @@ export const AdminReturnsTab: React.FC<AdminReturnsTabProps> = ({
           <p className="text-xs text-slate-500">No returns or cancellations recorded yet.</p>
         ) : (
           <div className="space-y-2.5">
-            {relevantOrders.map((o) => (
+            {relevantOrders.map((o, idx) => (
               <div
-                key={o.id}
+                key={`${o.id}-${idx}`}
                 className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 font-bold">

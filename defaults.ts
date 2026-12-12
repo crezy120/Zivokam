@@ -174,13 +174,20 @@ export const INITIAL_SETTINGS: StoreSettings = {
   storeTagline: "India's ₹9 Wholesale & Retail Mart",
   logoUrl: '',
   brandColor: '#ea580c',
-  announcement: 'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! COD Available on ₹299+',
+  announcement:
+    'Everything at Wholesale Rates — ₹9, ₹29, ₹49 Deals Live! Use Code [c=#4ade80]**ZIVOKAM10**[/c] for Instant Discount!',
+  announcementBgColor: '#0f172a',
+  announcementTextColor: '#fcd34d',
+  promoBannerText:
+    '🔥 NEW OFFER: Apply Promo Code [c=#fde047]**ZIVOKAM10**[/c] (₹10 OFF) or [c=#4ade80]**BULK50**[/c] (₹50 OFF on ₹399+) at Checkout!',
   heroBadge: "India's #1 Budget Wholesale Store",
   heroTitle: 'Everything at Wholesale Rates — Starting at ₹9!',
   heroSubtitle:
     'Direct factory prices on Home & Kitchen utilities, Fashion, Beauty Care & Organizers. Single piece or bulk orders — both at wholesale rates!',
   heroCta: 'Explore Under ₹49',
   heroImg: '',
+  heroBgImg: '',
+  heroBgColor: '#0f172a',
   catalogHeading: 'All Wholesale & ₹9 Deals',
   trust1: 'Starts at ₹9 Only',
   trust2: 'Pan-India Fast Delivery',
@@ -351,3 +358,28 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 NOTIFY pgrst, 'reload schema';`;
+
+export const STORAGE_BUCKET_SQL = `INSERT INTO storage.buckets (id, name, public)
+VALUES ('zivokam-media', 'zivokam-media', true)
+ON CONFLICT (id) DO UPDATE SET public = true;
+
+DROP POLICY IF EXISTS "Public Read Zivokam Media" ON storage.objects;
+CREATE POLICY "Public Read Zivokam Media" ON storage.objects
+FOR SELECT USING (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Upload Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Upload Zivokam Media" ON storage.objects
+FOR INSERT WITH CHECK (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Update Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Update Zivokam Media" ON storage.objects
+FOR UPDATE USING (bucket_id = 'zivokam-media');
+
+DROP POLICY IF EXISTS "Allow Delete Zivokam Media" ON storage.objects;
+CREATE POLICY "Allow Delete Zivokam Media" ON storage.objects
+FOR DELETE USING (bucket_id = 'zivokam-media');`;
+
+export const SUPABASE_FULL_WITH_STORAGE_SQL = `${SUPABASE_SQL_SCHEMA.replace(
+  "\n\nNOTIFY pgrst, 'reload schema';",
+  ''
+)}\n\n${STORAGE_BUCKET_SQL}\n\nNOTIFY pgrst, 'reload schema';`;

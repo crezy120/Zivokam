@@ -2,6 +2,7 @@ import {
   CancelCutoffStage,
   LifecycleConfig,
   OrderRecord,
+  Product,
   ReturnRequest,
   StructuredAddress,
 } from '../types/store';
@@ -21,6 +22,8 @@ export const STORAGE_KEYS = {
   VISITED_CUSTOMERS: 'zivora_visited_customers',
   DELETED_CUSTOMERS: 'zivora_deleted_customers',
   ORDER_TRACKING: 'zivora_order_tracking_v1',
+  SAVED_ADDRESSES: 'zivora_customer_addresses_v1',
+  STOCK_NOTIFY_REQUESTS: 'zivora_stock_notify_v1',
   SB_URL: 'zivora_sb_url',
   SB_KEY: 'zivora_sb_key',
 } as const;
@@ -132,6 +135,96 @@ export function formatDateIN(isoStr?: string): string {
   });
 }
 
+export function addDaysIso(isoStr?: string, days = 0): string {
+  const base = isoStr ? new Date(isoStr) : new Date();
+  const safeBase = Number.isNaN(base.getTime()) ? new Date() : base;
+  const next = new Date(safeBase.getTime() + days * 24 * 60 * 60 * 1000);
+  return next.toISOString();
+}
+
+export function formatDayMonthIN(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleDateString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+  });
+}
+
+export function formatWeekdayDateIN(isoStr?: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  return d.toLocaleDateString('en-IN', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
+export function getRelatedProducts(
+  currentProduct: Product,
+  allProducts: Product[],
+  limit = 10
+): { similarStrict: Product[]; relatedAll: Product[] } {
+  const stopWords = new Set([
+    'with',
+    'for',
+    'and',
+    'the',
+    'pack',
+    'set',
+    'combo',
+    'best',
+    'quality',
+    'free',
+    'size',
+    'pcs',
+    'piece',
+    'new',
+  ]);
+  const extractWords = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 3 && !stopWords.has(w));
+
+  const targetWords = new Set(extractWords(currentProduct.title || ''));
+  const targetSub = (currentProduct.sub_category || '').trim().toLowerCase();
+  const targetMain = (currentProduct.main_category || '').trim().toLowerCase();
+
+  const scored = allProducts
+    .filter((p) => String(p.id) !== String(currentProduct.id))
+    .map((p) => {
+      let score = 0;
+      const pSub = (p.sub_category || '').trim().toLowerCase();
+      const pMain = (p.main_category || '').trim().toLowerCase();
+      if (targetSub && pSub && pSub === targetSub) score += 12;
+      if (targetMain && pMain && pMain === targetMain) score += 5;
+
+      const pWords = extractWords(p.title || '');
+      let wordHits = 0;
+      pWords.forEach((w) => {
+        if (targetWords.has(w)) wordHits += 1;
+      });
+      score += wordHits * 4;
+
+      if (Number(p.stock) > 0) score += 1;
+      return { product: p, score, isStrict: (targetSub && pSub === targetSub) || wordHits > 0 };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const similarStrict = scored
+    .filter((x) => x.isStrict)
+    .slice(0, 6)
+    .map((x) => x.product);
+
+  const relatedAll = scored.slice(0, limit).map((x) => x.product);
+  return { similarStrict, relatedAll };
+}
+
 const STAGE_RANK: Record<string, number> = {
   Pending: 1,
   Confirmed: 2,
@@ -223,6 +316,78 @@ export function formatStructuredAddress(addr: StructuredAddress): string {
     addr.pincode.trim() ? `PIN - ${addr.pincode.trim()}` : '',
   ].filter(Boolean);
   return parts.join(', ');
+}
+
+export function isSameStructuredAddress(a: StructuredAddress, b: StructuredAddress): boolean {
+  const norm = (s?: string) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return (
+    norm(a.contactName) === norm(b.contactName) &&
+    norm(a.contactPhone) === norm(b.contactPhone) &&
+    norm(a.house) === norm(b.house) &&
+    norm(a.street) === norm(b.street) &&
+    norm(a.city) === norm(b.city) &&
+    norm(a.state) === norm(b.state) &&
+    norm(a.pincode) === norm(b.pincode)
+  );
+}
+
+export function parseFormattedAddress(
+  raw: string,
+  fallbackName = '',
+  fallbackPhone = ''
+): StructuredAddress | null {
+  const clean = String(raw || '').trim();
+  if (!clean) return null;
+
+  const parts = clean.split(',').map((p) => p.trim()).filter(Boolean);
+  let contactName = fallbackName;
+  let contactPhone = fallbackPhone;
+  let pincode = '';
+
+  const remaining: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (i === 0) {
+      const contactMatch = part.match(/^(.+?)\s*\((\d{10})\)$/);
+      if (contactMatch) {
+        contactName = contactMatch[1].trim();
+        contactPhone = contactMatch[2].trim();
+        continue;
+      }
+    }
+    const pinMatch = part.match(/PIN\s*-\s*(\d{6})/i);
+    if (pinMatch) {
+      pincode = pinMatch[1];
+      continue;
+    }
+    remaining.push(part);
+  }
+
+  let landmark = '';
+  const withoutLandmark: string[] = [];
+  remaining.forEach((p) => {
+    if (!landmark && /^Near\s+/i.test(p)) {
+      landmark = p.replace(/^Near\s+/i, '').trim();
+    } else {
+      withoutLandmark.push(p);
+    }
+  });
+
+  const state = withoutLandmark.length >= 2 ? withoutLandmark.pop() || '' : '';
+  const city = withoutLandmark.length >= 1 ? withoutLandmark.pop() || '' : '';
+  const house = withoutLandmark[0] || '';
+  const street = withoutLandmark.slice(1).join(', ') || '';
+
+  return {
+    contactName,
+    contactPhone,
+    house: house || clean,
+    street,
+    landmark,
+    city,
+    state,
+    pincode,
+  };
 }
 
 export function downloadCsvFile(filename: string, rows: Array<Array<string | number>>): void {
@@ -482,6 +647,54 @@ export function decodeProductSpec(
     return { label: body.trim() || defaultLabel, value: '', hasCustomLabel: true };
   }
   return { label: defaultLabel, value: str.trim(), hasCustomLabel: false };
+}
+
+export async function compressImageToBlob(
+  file: File,
+  maxDim = 900,
+  quality = 0.8
+): Promise<{ blob: Blob; ext: string; mime: string } | null> {
+  const rawUrl = await readFileAsDataUrl(file);
+  if (!rawUrl) return null;
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const w0 = img.naturalWidth || img.width || maxDim;
+        const h0 = img.naturalHeight || img.height || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w0, h0));
+        const w = Math.max(1, Math.round(w0 * scale));
+        const h = Math.max(1, Math.round(h0 * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ blob: file, ext: 'jpg', mime: file.type || 'image/jpeg' });
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(
+          (blob) => {
+            if (blob) {
+              resolve({ blob, ext: 'jpg', mime: 'image/jpeg' });
+            } else {
+              resolve({ blob: file, ext: 'jpg', mime: file.type || 'image/jpeg' });
+            }
+          },
+          'image/jpeg',
+          quality
+        );
+      } catch {
+        resolve({ blob: file, ext: 'jpg', mime: file.type || 'image/jpeg' });
+      }
+    };
+    img.onerror = () => resolve({ blob: file, ext: 'jpg', mime: file.type || 'image/jpeg' });
+    img.src = rawUrl;
+  });
 }
 
 export async function compressProductPhotoToDataUrl(
