@@ -1,8 +1,10 @@
 import {
   CancelCutoffStage,
+  CartItem,
   LifecycleConfig,
   OrderRecord,
   Product,
+  ProductColorVariant,
   ReturnRequest,
   StructuredAddress,
 } from '../types/store';
@@ -22,6 +24,7 @@ export const STORAGE_KEYS = {
   VISITED_CUSTOMERS: 'zivora_visited_customers',
   DELETED_CUSTOMERS: 'zivora_deleted_customers',
   ORDER_TRACKING: 'zivora_order_tracking_v1',
+  PRODUCT_VARIANTS: 'zivora_product_variants_v1',
   SAVED_ADDRESSES: 'zivora_customer_addresses_v1',
   STOCK_NOTIFY_REQUESTS: 'zivora_stock_notify_v1',
   SB_URL: 'zivora_sb_url',
@@ -826,3 +829,35 @@ export function normalizeImageList(raw: unknown): string[] {
   return out;
 }
 
+export function getCartItemKey(
+  item: Pick<CartItem, 'id' | 'selectedColor' | 'selectedSize'>
+): string {
+  const pid = String(item.id || '').trim();
+  const color = String(item.selectedColor || '').trim().toLowerCase();
+  const size = String(item.selectedSize || '').trim().toLowerCase();
+  return `${pid}__${color}__${size}`;
+}
+
+export function normalizeColorVariants(raw: unknown): ProductColorVariant[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProductColorVariant[] = [];
+  raw.forEach((entry, idx) => {
+    if (!entry || typeof entry !== 'object') return;
+    const obj = entry as Record<string, unknown>;
+    const name = String(obj.name || '').trim();
+    const hexRaw = String(obj.hex || '#111827').trim();
+    const hex = /^#[0-9a-f]{3,8}$/i.test(hexRaw) ? hexRaw : '#111827';
+    const images = normalizeImageList(obj.images);
+    if (!name && images.length === 0) return;
+    const id =
+      String(obj.id || '').trim() ||
+      `clr_${idx + 1}_${(name || 'color').toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+    out.push({
+      id,
+      name: name || `Color ${idx + 1}`,
+      hex,
+      images,
+    });
+  });
+  return out;
+}

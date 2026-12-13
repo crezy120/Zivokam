@@ -27,6 +27,15 @@ export interface ProductReview {
   createdAt?: string;
 }
 
+export interface ProductColorVariant {
+  id: string;
+  name: string;
+  hex: string;
+  images: string[];
+}
+
+export type ProductVariantsMap = Record<string, ProductColorVariant[]>;
+
 export interface Product {
   id: string;
   title: string;
@@ -37,6 +46,7 @@ export interface Product {
   stock: number;
   sizes: string[];
   images: string[];
+  color_variants?: ProductColorVariant[];
   material: string;
   dimensions: string;
   care: string;
@@ -52,6 +62,9 @@ export interface CartItem {
   price: number;
   image: string;
   qty: number;
+  selectedSize?: string;
+  selectedColor?: string;
+  selectedColorHex?: string;
 }
 
 export interface CustomerUser {

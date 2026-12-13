@@ -37,6 +37,7 @@ import {
   OrderStatus,
   OrderTrackingMap,
   Product,
+  ProductVariantsMap,
   ReturnRequest,
   SavedCustomerAddress,
   StockNotifyEntry,
@@ -60,9 +61,11 @@ import {
   compressImageToBlob,
   compressProductPhotoToDataUrl,
   deleteReturnProofFromVault,
+  getCartItemKey,
   isSameStructuredAddress,
   loadAllReturnProofsFromVault,
   loadJson,
+  normalizeColorVariants,
   normalizeImageList,
   parseFormattedAddress,
   saveJson,
@@ -188,6 +191,7 @@ function normalizeProductRow(raw: unknown): Product {
       ? row.sizes.map((s) => String(s || '').trim()).filter(Boolean)
       : [],
     images: normalizeImageList(row.images),
+    color_variants: normalizeColorVariants(row.color_variants),
     material: String(row.material || ''),
     dimensions: String(row.dimensions || ''),
     care: String(row.care || ''),
@@ -196,6 +200,24 @@ function normalizeProductRow(raw: unknown): Product {
     reviews: Array.isArray(row.reviews) ? (row.reviews as Product['reviews']) : [],
     ...(row.created_at ? { created_at: String(row.created_at) } : {}),
   };
+}
+
+function toDbProduct(prod: Product): Omit<Product, 'color_variants'> {
+  const { color_variants: _omitVariants, ...rest } = prod;
+  return rest;
+}
+
+function mergeVariantsIntoProducts(
+  prodList: Product[],
+  variantsMap: ProductVariantsMap
+): Product[] {
+  return prodList.map((p) => {
+    const mapped = variantsMap[p.id];
+    if (Array.isArray(mapped) && mapped.length > 0) {
+      return { ...p, color_variants: mapped };
+    }
+    return p;
+  });
 }
 
 export default function App() {
@@ -225,9 +247,14 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>(() =>
     loadJson(STORAGE_KEYS.CATEGORIES, INITIAL_CATEGORIES)
   );
-  const [products, setProducts] = useState<Product[]>(() =>
-    loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS)
+  const [productVariantsMap, setProductVariantsMap] = useState<ProductVariantsMap>(() =>
+    loadJson(STORAGE_KEYS.PRODUCT_VARIANTS, {})
   );
+  const [products, setProducts] = useState<Product[]>(() => {
+    const cachedProds = loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS);
+    const cachedVariants = loadJson<ProductVariantsMap>(STORAGE_KEYS.PRODUCT_VARIANTS, {});
+    return mergeVariantsIntoProducts(cachedProds, cachedVariants);
+  });
   const [orders, setOrders] = useState<OrderRecord[]>(() => loadJson(STORAGE_KEYS.ORDERS, []));
   const [coupons, setCoupons] = useState<CouponCode[]>(() =>
     loadJson(STORAGE_KEYS.COUPONS, INITIAL_COUPONS)
@@ -298,6 +325,8 @@ export default function App() {
   const [lang, setLang] = useState<AppLang>(() => loadSavedLang());
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [selectedProductInitialColorId, setSelectedProductInitialColorId] = useState<string>('');
+  const [cardActiveColorIdMap, setCardActiveColorIdMap] = useState<Record<string, string>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
@@ -358,6 +387,7 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.VISITED_CUSTOMERS, visitedCustomers), [visitedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.DELETED_CUSTOMERS, deletedCustomers), [deletedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.ORDER_TRACKING, orderTrackingMap), [orderTrackingMap]);
+  useEffect(() => saveJson(STORAGE_KEYS.PRODUCT_VARIANTS, productVariantsMap), [productVariantsMap]);
   useEffect(() => saveJson(STORAGE_KEYS.SAVED_ADDRESSES, customerAddresses), [customerAddresses]);
   useEffect(
     () => saveJson(STORAGE_KEYS.STOCK_NOTIFY_REQUESTS, stockNotifyRequests),
@@ -573,6 +603,7 @@ export default function App() {
         if (ordErr) throw ordErr;
 
         let latestTrackingMap: OrderTrackingMap = {};
+        let latestVariantsMap: ProductVariantsMap = {};
         if (stateRow?.payload) {
           const p = stateRow.payload as {
             categories?: Category[];
@@ -585,6 +616,7 @@ export default function App() {
             orderTrackingMap?: OrderTrackingMap;
             customerAddresses?: CustomerAddressBook;
             stockNotifyRequests?: StockNotifyMap;
+            productVariantsMap?: ProductVariantsMap;
           };
           if (p.categories?.length) {
             const uniqueCats = Array.from(
@@ -634,6 +666,15 @@ export default function App() {
           if (p.stockNotifyRequests && typeof p.stockNotifyRequests === 'object') {
             setStockNotifyRequests(p.stockNotifyRequests);
           }
+          if (p.productVariantsMap && typeof p.productVariantsMap === 'object') {
+            const sanitized: ProductVariantsMap = {};
+            Object.entries(p.productVariantsMap).forEach(([pid, arr]) => {
+              const cleanArr = normalizeColorVariants(arr);
+              if (cleanArr.length > 0) sanitized[pid] = cleanArr;
+            });
+            latestVariantsMap = sanitized;
+            setProductVariantsMap(sanitized);
+          }
           if (p.returnRequests) {
             setReturnRequests((prev) => {
               const localMap = new Map(prev.map((r) => [String(r.id), r]));
@@ -650,7 +691,10 @@ export default function App() {
         if (Array.isArray(prodRows)) {
           if (prodRows.length > 0 || hasCloudStoreRow) {
             const nowMs = Date.now();
-            const normalizedCloud = prodRows.map(normalizeProductRow);
+            const normalizedCloud = mergeVariantsIntoProducts(
+              prodRows.map(normalizeProductRow),
+              latestVariantsMap
+            );
             const cloudIds = new Set(normalizedCloud.map((cp) => cp.id));
 
             // Keep recently saved local edits intact for 20s against lagging realtime echoes
@@ -840,7 +884,8 @@ export default function App() {
     nextReturns = returnRequests,
     nextTrackingMap = orderTrackingMap,
     nextCustomerAddresses = customerAddresses,
-    nextStockNotifyRequests = stockNotifyRequests
+    nextStockNotifyRequests = stockNotifyRequests,
+    nextProductVariants = productVariantsMap
   ) => {
     const client = sbClientRef.current;
     if (!client) return;
@@ -858,6 +903,7 @@ export default function App() {
           orderTrackingMap: nextTrackingMap,
           customerAddresses: nextCustomerAddresses,
           stockNotifyRequests: nextStockNotifyRequests,
+          productVariantsMap: nextProductVariants,
         },
       });
       if (error) {
@@ -888,12 +934,15 @@ export default function App() {
           orderTrackingMap,
           customerAddresses,
           stockNotifyRequests,
+          productVariantsMap,
         },
       });
       if (stateErr) throw stateErr;
 
       if (products.length) {
-        const { error: prodErr } = await client.from('zivora_products').upsert(products);
+        const { error: prodErr } = await client
+          .from('zivora_products')
+          .upsert(products.map(toDbProduct));
         if (prodErr) throw prodErr;
       }
       if (orders.length) {
@@ -922,7 +971,12 @@ export default function App() {
   /* =========================
    * CART & ORDER HANDLERS
    * ========================= */
-  const handleAddToCart = (productId: string, qty: number, goToCart: boolean) => {
+  const handleAddToCart = (
+    productId: string,
+    qty: number,
+    goToCart: boolean,
+    options?: { size?: string; color?: string; colorHex?: string; image?: string }
+  ) => {
     const prod = products.find((p) => p.id === productId);
     if (!prod) return;
     if (Number(prod.stock) <= 0) {
@@ -933,12 +987,43 @@ export default function App() {
       return;
     }
 
+    const firstVariant = prod.color_variants?.[0];
+    const cleanSize = String(options?.size ?? prod.sizes?.[0] ?? '').trim();
+    const cleanColor = String(options?.color ?? firstVariant?.name ?? '').trim();
+    const cleanHex = String(options?.colorHex ?? firstVariant?.hex ?? '').trim();
+    const cleanImage = String(
+      options?.image || firstVariant?.images?.[0] || prod.images?.[0] || ''
+    ).trim();
+
+    const targetKey = getCartItemKey({
+      id: prod.id,
+      selectedColor: cleanColor,
+      selectedSize: cleanSize,
+    });
+
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.id === productId);
+      const totalExistingForProd = prev
+        .filter((c) => c.id === prod.id)
+        .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+      const maxAddable = Math.max(0, Number(prod.stock) - totalExistingForProd);
+      if (maxAddable <= 0) {
+        showToast(
+          lang === 'hi'
+            ? `स्टॉक में केवल ${prod.stock} पीस उपलब्ध हैं`
+            : `Only ${prod.stock} units available in stock`,
+          'error'
+        );
+        return prev;
+      }
+      const addQty = Math.min(maxAddable, Math.max(1, qty));
+      const idx = prev.findIndex((c) => getCartItemKey(c) === targetKey);
       if (idx >= 0) {
-        const nextQty = Math.min(Number(prod.stock), prev[idx].qty + qty);
         const copy = [...prev];
-        copy[idx] = { ...copy[idx], qty: nextQty };
+        copy[idx] = {
+          ...copy[idx],
+          qty: copy[idx].qty + addQty,
+          ...(cleanImage ? { image: cleanImage } : {}),
+        };
         return copy;
       }
       return [
@@ -947,8 +1032,11 @@ export default function App() {
           id: prod.id,
           title: prod.title,
           price: prod.price,
-          image: prod.images?.[0] || '',
-          qty: Math.min(Number(prod.stock), qty),
+          image: cleanImage,
+          qty: addQty,
+          ...(cleanSize ? { selectedSize: cleanSize } : {}),
+          ...(cleanColor ? { selectedColor: cleanColor } : {}),
+          ...(cleanHex ? { selectedColorHex: cleanHex } : {}),
         },
       ];
     });
@@ -965,30 +1053,42 @@ export default function App() {
     if (goToCart) {
       setCartOpen(true);
     } else {
+      const variantTag = [cleanColor, cleanSize].filter(Boolean).join(' · ');
       showToast(
-        lang === 'hi' ? `"${prod.title}" कार्ट में जोड़ा गया` : `Added "${prod.title}" to cart`,
+        lang === 'hi'
+          ? `"${prod.title}"${variantTag ? ` (${variantTag})` : ''} कार्ट में जोड़ा गया`
+          : `Added "${prod.title}"${variantTag ? ` (${variantTag})` : ''} to cart`,
         'success'
       );
     }
   };
 
-  const handleChangeCartQty = (productId: string, delta: number) => {
-    const prod = products.find((p) => p.id === productId);
+  const handleChangeCartQty = (cartKeyOrProductId: string, delta: number) => {
     setCart((prev) => {
-      const idx = prev.findIndex((c) => c.id === productId);
+      const idx = prev.findIndex(
+        (c) => getCartItemKey(c) === cartKeyOrProductId || c.id === cartKeyOrProductId
+      );
       if (idx < 0) return prev;
-      const newQty = prev[idx].qty + delta;
+      const target = prev[idx];
+      const targetKey = getCartItemKey(target);
+      const newQty = target.qty + delta;
       if (newQty <= 0) {
-        return prev.filter((c) => c.id !== productId);
+        return prev.filter((c) => getCartItemKey(c) !== targetKey);
       }
-      if (prod && newQty > prod.stock) {
-        showToast(
-          lang === 'hi'
-            ? `स्टॉक में केवल ${prod.stock} पीस उपलब्ध हैं`
-            : `Only ${prod.stock} units available in stock`,
-          'error'
-        );
-        return prev;
+      const prod = products.find((p) => p.id === target.id);
+      if (prod && delta > 0) {
+        const totalForProd = prev
+          .filter((c) => c.id === target.id)
+          .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+        if (totalForProd + delta > Number(prod.stock)) {
+          showToast(
+            lang === 'hi'
+              ? `स्टॉक में केवल ${prod.stock} पीस उपलब्ध हैं`
+              : `Only ${prod.stock} units available in stock`,
+            'error'
+          );
+          return prev;
+        }
       }
       const copy = [...prev];
       copy[idx] = { ...copy[idx], qty: newQty };
@@ -1180,8 +1280,13 @@ export default function App() {
       }
     }
 
-    for (const item of itemsToCheck) {
-      const prod = latestList.find((p) => p.id === item.id);
+    const qtyByProdId = new Map<string, number>();
+    itemsToCheck.forEach((it) => {
+      qtyByProdId.set(it.id, (qtyByProdId.get(it.id) || 0) + Number(it.qty || 0));
+    });
+
+    for (const [prodId, neededQty] of qtyByProdId.entries()) {
+      const prod = latestList.find((p) => p.id === prodId);
       if (!prod) continue;
       if (Number(prod.stock) <= 0) {
         return {
@@ -1192,7 +1297,7 @@ export default function App() {
               : `"${prod.title}" just went Out of Stock!`,
         };
       }
-      if (Number(item.qty) > Number(prod.stock)) {
+      if (neededQty > Number(prod.stock)) {
         return {
           ok: false,
           message:
@@ -1411,9 +1516,11 @@ export default function App() {
     const baseProducts = stockCheck.latestProducts || products;
     const changedProducts: Product[] = [];
     const updatedProducts = baseProducts.map((p) => {
-      const inCart = cart.find((c) => c.id === p.id);
-      if (!inCart) return p;
-      const nextProd = { ...p, stock: Math.max(0, Number(p.stock) - inCart.qty) };
+      const totalQtyInCart = cart
+        .filter((c) => c.id === p.id)
+        .reduce((sum, c) => sum + Number(c.qty || 0), 0);
+      if (!totalQtyInCart) return p;
+      const nextProd = { ...p, stock: Math.max(0, Number(p.stock) - totalQtyInCart) };
       changedProducts.push(nextProd);
       pendingSavedProductsRef.current.set(nextProd.id, {
         product: nextProd,
@@ -1485,9 +1592,11 @@ export default function App() {
   const getProductsAfterStockRestore = (orderToCancel: OrderRecord): Product[] | null => {
     if (orderToCancel.status === 'Cancelled') return null;
     const next = products.map((p) => {
-      const match = orderToCancel.items.find((it) => String(it.id) === String(p.id));
-      if (!match) return p;
-      return { ...p, stock: Number(p.stock) + Number(match.qty || 1) };
+      const totalRestoreQty = orderToCancel.items
+        .filter((it) => String(it.id) === String(p.id))
+        .reduce((sum, it) => sum + Number(it.qty || 1), 0);
+      if (!totalRestoreQty) return p;
+      return { ...p, stock: Number(p.stock) + totalRestoreQty };
     });
     setProducts(next);
     return next;
@@ -1523,7 +1632,7 @@ export default function App() {
         if (restoredProducts) {
           const { error: prodErr } = await sbClientRef.current
             .from('zivora_products')
-            .upsert(restoredProducts);
+            .upsert(restoredProducts.map(toDbProduct));
           if (prodErr) throw prodErr;
         }
       } catch (err) {
@@ -1571,7 +1680,7 @@ export default function App() {
         if (restoredProducts) {
           const { error: prodErr } = await sbClientRef.current
             .from('zivora_products')
-            .upsert(restoredProducts);
+            .upsert(restoredProducts.map(toDbProduct));
           if (prodErr) throw prodErr;
         }
       } catch (err) {
@@ -1950,7 +2059,9 @@ export default function App() {
       const targetProd = nextProducts.find((p) => p.id === productId);
       if (targetProd) {
         try {
-          const { error } = await sbClientRef.current.from('zivora_products').upsert(targetProd);
+          const { error } = await sbClientRef.current
+            .from('zivora_products')
+            .upsert(toDbProduct(targetProd));
           if (error) throw error;
         } catch (err) {
           setCloudError(extractSupabaseError(err));
@@ -1967,9 +2078,11 @@ export default function App() {
     editId?: string
   ): Promise<boolean> => {
     cloudPullEpochRef.current += 1;
+    const cleanVariants = normalizeColorVariants(draft.color_variants);
     const cleanDraft: Omit<Product, 'id' | 'reviews'> = {
       ...draft,
       images: normalizeImageList(draft.images),
+      color_variants: cleanVariants,
     };
 
     let savedProd: Product | null = null;
@@ -1997,10 +2110,18 @@ export default function App() {
       nextList = [savedProd, ...products];
     }
 
+    const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
+    if (cleanVariants.length > 0) {
+      nextVariantsMap[savedProd.id] = cleanVariants;
+    } else {
+      delete nextVariantsMap[savedProd.id];
+    }
+
     pendingSavedProductsRef.current.set(savedProd.id, {
       product: savedProd,
       expiresAt: Date.now() + 25_000,
     });
+    setProductVariantsMap(nextVariantsMap);
     setProducts(nextList);
 
     if (sbClientRef.current) {
@@ -2009,7 +2130,7 @@ export default function App() {
         try {
           const { error } = await sbClientRef.current
             .from('zivora_products')
-            .upsert(savedProd);
+            .upsert(toDbProduct(savedProd));
           if (error) throw error;
           lastErr = null;
           break;
@@ -2026,6 +2147,19 @@ export default function App() {
         );
         return false;
       }
+      await syncStoreStateToCloud(
+        categories,
+        coupons,
+        settings,
+        lifecycleConfig,
+        tickets,
+        visitedCustomers,
+        returnRequests,
+        orderTrackingMap,
+        customerAddresses,
+        stockNotifyRequests,
+        nextVariantsMap
+      );
       setCloudError('');
       showToast(
         editId ? 'Product updated & synced to Cloud!' : 'New product published & synced!',
@@ -2053,7 +2187,7 @@ export default function App() {
       try {
         const { error } = await sbClientRef.current
           .from('zivora_products')
-          .upsert(updatedProd);
+          .upsert(toDbProduct(updatedProd));
         if (error) throw error;
       } catch (err) {
         const msg = extractSupabaseError(err);
@@ -2069,6 +2203,9 @@ export default function App() {
   const handleDeleteProduct = async (productId: string) => {
     cloudPullEpochRef.current += 1;
     pendingSavedProductsRef.current.delete(productId);
+    const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
+    delete nextVariantsMap[productId];
+    setProductVariantsMap(nextVariantsMap);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setSelectedProduct((prev) => (prev?.id === productId ? null : prev));
     showToast('Product deleted', 'info');
@@ -2079,8 +2216,20 @@ export default function App() {
           .delete()
           .eq('id', productId);
         if (error) throw error;
-        // Ensure store_state row exists so empty product arrays sync cleanly across all devices
-        void syncStoreStateToCloud();
+        // Ensure store_state row exists so empty product arrays & variants sync cleanly across all devices
+        void syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
+          nextVariantsMap
+        );
       } catch (err) {
         const msg = extractSupabaseError(err);
         setCloudError(msg);
@@ -2405,7 +2554,7 @@ export default function App() {
               if (targetProd) {
                 const { error } = await sbClientRef.current
                   .from('zivora_products')
-                  .upsert(targetProd);
+                  .upsert(toDbProduct(targetProd));
                 if (error) setCloudError(extractSupabaseError(error));
               }
             }
@@ -2435,7 +2584,7 @@ export default function App() {
               if (targetProd) {
                 const { error } = await sbClientRef.current
                   .from('zivora_products')
-                  .upsert(targetProd);
+                  .upsert(toDbProduct(targetProd));
                 if (error) setCloudError(extractSupabaseError(error));
               }
             }
@@ -3003,17 +3152,27 @@ export default function App() {
                     ? Math.max(0, Math.round(((p.mrp - p.price) / p.mrp) * 100))
                     : 0;
                 const soldOut = Number(p.stock) <= 0;
+                const variants = p.color_variants || [];
+                const activeColorId = cardActiveColorIdMap[p.id] || variants[0]?.id || '';
+                const activeVariant =
+                  variants.find((v) => v.id === activeColorId) || variants[0] || null;
+                const cardDisplayImage = activeVariant?.images?.[0] || p.images?.[0];
+                const openProductWithColor = () => {
+                  setSelectedProductInitialColorId(activeVariant?.id || '');
+                  setSelectedProduct(p);
+                };
                 return (
                   <article
                     key={`${p.id}-${idx}`}
                     className="group bg-white rounded-2xl border border-slate-200/90 overflow-hidden hover:shadow-lg transition-all duration-200 flex flex-col justify-between"
                   >
                     <div
-                      onClick={() => setSelectedProduct(p)}
+                      onClick={openProductWithColor}
                       className="relative aspect-square bg-white border-b border-slate-100 overflow-hidden cursor-pointer"
                     >
                       <SafeImage
-                        src={p.images?.[0]}
+                        key={cardDisplayImage || 'card-img'}
+                        src={cardDisplayImage}
                         alt={p.title}
                         fallbackLabel={p.title}
                         className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"
@@ -3073,7 +3232,7 @@ export default function App() {
                     </div>
 
                     <div className="p-3.5 flex-1 flex flex-col justify-between gap-2.5">
-                      <div onClick={() => setSelectedProduct(p)} className="cursor-pointer">
+                      <div onClick={openProductWithColor} className="cursor-pointer">
                         <div className="flex items-center justify-between gap-1 text-[10px] font-bold text-slate-400 uppercase">
                           <span className="truncate">
                             {localizeCategoryName(p.main_category, lang)}
@@ -3085,6 +3244,47 @@ export default function App() {
                         <h3 className="text-xs sm:text-sm font-bold text-slate-900 mt-1 line-clamp-2 leading-snug">
                           {p.title}
                         </h3>
+                        {variants.length > 0 && (
+                          <div
+                            className="flex items-center gap-1.5 mt-1.5 flex-wrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {variants.slice(0, 6).map((cv) => {
+                              const isSelected = activeVariant?.id === cv.id;
+                              return (
+                                <button
+                                  key={cv.id}
+                                  type="button"
+                                  title={cv.name}
+                                  aria-label={`${p.title} - ${cv.name}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setCardActiveColorIdMap((prev) => ({
+                                      ...prev,
+                                      [p.id]: cv.id,
+                                    }));
+                                  }}
+                                  className={`w-4 h-4 rounded-full border transition shrink-0 ${
+                                    isSelected
+                                      ? 'ring-2 ring-offset-1 ring-slate-900 border-white scale-105'
+                                      : 'border-slate-300 hover:scale-110'
+                                  }`}
+                                  style={{ backgroundColor: cv.hex }}
+                                />
+                              );
+                            })}
+                            {variants.length > 6 && (
+                              <span className="text-[10px] font-bold text-slate-400 tabular-nums">
+                                +{variants.length - 6}
+                              </span>
+                            )}
+                            {activeVariant?.name && (
+                              <span className="text-[10px] font-semibold text-slate-500 truncate ml-0.5">
+                                {activeVariant.name}
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {p.reviews && p.reviews.length > 0 && (() => {
                           const rCount = p.reviews.length;
                           const rAvg = (
@@ -3166,14 +3366,28 @@ export default function App() {
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => handleAddToCart(p.id, 1, false)}
+                              onClick={() =>
+                                handleAddToCart(p.id, 1, false, {
+                                  size: p.sizes?.[0] || '',
+                                  color: activeVariant?.name || '',
+                                  colorHex: activeVariant?.hex || '',
+                                  image: cardDisplayImage || '',
+                                })
+                              }
                               className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
                             >
                               {t.addBtn}
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleAddToCart(p.id, 1, true)}
+                              onClick={() =>
+                                handleAddToCart(p.id, 1, true, {
+                                  size: p.sizes?.[0] || '',
+                                  color: activeVariant?.name || '',
+                                  colorHex: activeVariant?.hex || '',
+                                  image: cardDisplayImage || '',
+                                })
+                              }
                               className="flex-1 py-2 px-2.5 rounded-xl bg-brand text-white text-[11px] sm:text-xs font-bold transition whitespace-nowrap"
                             >
                               {t.buyNow}
@@ -3420,6 +3634,7 @@ export default function App() {
       <ProductDetailModal
         product={selectedProduct}
         allProducts={products}
+        initialColorId={selectedProductInitialColorId}
         settings={displaySettings}
         lang={lang}
         isNotified={selectedProduct ? hasCustomerRequestedNotify(selectedProduct.id) : false}
@@ -3427,8 +3642,14 @@ export default function App() {
           selectedProduct ? (stockNotifyRequests[selectedProduct.id]?.length || 0) : 0
         }
         onRequestNotify={handleTriggerNotifyMe}
-        onSelectProduct={(p) => setSelectedProduct(p)}
-        onClose={() => setSelectedProduct(null)}
+        onSelectProduct={(p) => {
+          setSelectedProductInitialColorId(p.color_variants?.[0]?.id || '');
+          setSelectedProduct(p);
+        }}
+        onClose={() => {
+          setSelectedProduct(null);
+          setSelectedProductInitialColorId('');
+        }}
         onAddToCart={handleAddToCart}
         onSubmitReview={handleRateProduct}
         onToast={showToast}

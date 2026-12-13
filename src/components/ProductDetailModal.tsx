@@ -30,6 +30,7 @@ import { SafeImage } from './SafeImage';
 interface ProductDetailModalProps {
   product: Product | null;
   allProducts?: Product[];
+  initialColorId?: string;
   settings: StoreSettings;
   lang?: AppLang;
   isNotified?: boolean;
@@ -37,7 +38,12 @@ interface ProductDetailModalProps {
   onRequestNotify?: (product: Product) => void;
   onSelectProduct?: (product: Product) => void;
   onClose: () => void;
-  onAddToCart: (productId: string, qty: number, goToCart: boolean) => void;
+  onAddToCart: (
+    productId: string,
+    qty: number,
+    goToCart: boolean,
+    options?: { size?: string; color?: string; colorHex?: string; image?: string }
+  ) => void;
   onSubmitReview: (
     productId: string,
     rating: number,
@@ -51,6 +57,7 @@ interface ProductDetailModalProps {
 export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   product,
   allProducts = [],
+  initialColorId,
   settings,
   lang = 'en',
   isNotified = false,
@@ -67,6 +74,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [selectedImage, setSelectedImage] = useState('');
   const [qty, setQty] = useState(1);
   const [selectedSize, setSelectedSize] = useState('');
+  const [selectedColorId, setSelectedColorId] = useState('');
   const [zoomOrigin, setZoomOrigin] = useState('center center');
   const [zoomScale, setZoomScale] = useState(1);
   const [mobileZoomed, setMobileZoomed] = useState(false);
@@ -83,7 +91,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
 
   useEffect(() => {
     if (!product) return;
-    setSelectedImage(product.images?.[0] || '');
+    const variants = product.color_variants || [];
+    const matchedVariant =
+      (initialColorId && variants.find((v) => v.id === initialColorId)) || variants[0] || null;
+    setSelectedColorId(matchedVariant?.id || '');
+    setSelectedImage(matchedVariant?.images?.[0] || product.images?.[0] || '');
     setQty(1);
     setSelectedSize(product.sizes?.[0] || '');
     setZoomOrigin('center center');
@@ -96,13 +108,23 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setDescExpanded(false);
     setPhotoLightbox(null);
     modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [product]);
+  }, [product, initialColorId]);
 
   if (!product) return null;
 
   const { similarStrict, relatedAll } = getRelatedProducts(product, allProducts, 10);
 
-  const images = product.images?.length ? product.images : [''];
+  const colorVariants = product.color_variants || [];
+  const activeColorVariant =
+    colorVariants.find((v) => v.id === selectedColorId) || colorVariants[0] || null;
+  const images =
+    activeColorVariant && activeColorVariant.images.length > 0
+      ? activeColorVariant.images
+      : product.images?.length
+      ? product.images
+      : [''];
+  const displayedImage =
+    selectedImage && images.includes(selectedImage) ? selectedImage : images[0] || '';
   const discountPct =
     product.mrp > product.price
       ? Math.max(0, Math.round(((product.mrp - product.price) / product.mrp) * 100))
@@ -282,7 +304,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   }}
                 >
                   <SafeImage
-                    src={selectedImage}
+                    key={displayedImage || 'main-img'}
+                    src={displayedImage}
                     alt={product.title}
                     fallbackLabel={product.title}
                     className="w-full h-full object-contain p-1.5"
@@ -306,7 +329,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         resetZoom();
                       }}
                       className={`w-14 h-14 rounded-xl border-2 bg-white overflow-hidden shrink-0 transition ${
-                        selectedImage === url ? 'border-brand' : 'border-slate-200 hover:border-slate-400'
+                        displayedImage === url ? 'border-brand' : 'border-slate-200 hover:border-slate-400'
                       }`}
                     >
                       <SafeImage src={url} alt={`${product.title} ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
@@ -335,7 +358,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       >
                         <div className="w-14 h-14 rounded-xl border border-slate-200 group-hover:border-brand bg-white overflow-hidden transition p-0.5">
                           <SafeImage
-                            src={sim.images?.[0] || ''}
+                            src={sim.color_variants?.[0]?.images?.[0] || sim.images?.[0] || ''}
                             alt={sim.title}
                             className="w-full h-full object-contain"
                           />
@@ -386,6 +409,55 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                 </div>
 
+                {colorVariants.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-slate-800">
+                        {t.colorLabel}:{' '}
+                        <strong className="text-slate-950">
+                          {activeColorVariant?.name || ''}
+                        </strong>
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                        {colorVariants.length} {t.colorsAvailable}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {colorVariants.map((cv) => {
+                        const isSelected = activeColorVariant?.id === cv.id;
+                        return (
+                          <button
+                            key={cv.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedColorId(cv.id);
+                              if (cv.images.length > 0) {
+                                setSelectedImage(cv.images[0]);
+                              } else if (product.images?.[0]) {
+                                setSelectedImage(product.images[0]);
+                              }
+                              resetZoom();
+                            }}
+                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                              isSelected
+                                ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                                : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            <span
+                              className={`w-3.5 h-3.5 rounded-full shrink-0 border ${
+                                isSelected ? 'border-white/70' : 'border-slate-300'
+                              }`}
+                              style={{ backgroundColor: cv.hex }}
+                            />
+                            <span>{cv.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {product.sizes && product.sizes.length > 0 && (
                   <div className="space-y-1.5">
                     <span className="text-xs font-bold text-slate-800 block">
@@ -397,7 +469,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                           type="button"
                           key={`${sz}-${idx}`}
                           onClick={() => setSelectedSize(sz)}
-                          className={`px-3 py-1 rounded-lg border text-xs font-semibold transition ${
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition ${
                             selectedSize === sz
                               ? 'bg-slate-900 text-white border-slate-900'
                               : 'bg-slate-50 text-slate-800 border-slate-200 hover:border-slate-400'
@@ -542,7 +614,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     type="button"
                     disabled={soldOut}
                     onClick={() => {
-                      onAddToCart(product.id, qty, false);
+                      onAddToCart(product.id, qty, false, {
+                        size: selectedSize || product.sizes?.[0] || '',
+                        color: activeColorVariant?.name || '',
+                        colorHex: activeColorVariant?.hex || '',
+                        image:
+                          activeColorVariant?.images?.[0] ||
+                          displayedImage ||
+                          product.images?.[0] ||
+                          '',
+                      });
                       onClose();
                     }}
                     className="flex-1 py-3 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
@@ -553,7 +634,16 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     type="button"
                     disabled={soldOut}
                     onClick={() => {
-                      onAddToCart(product.id, qty, true);
+                      onAddToCart(product.id, qty, true, {
+                        size: selectedSize || product.sizes?.[0] || '',
+                        color: activeColorVariant?.name || '',
+                        colorHex: activeColorVariant?.hex || '',
+                        image:
+                          activeColorVariant?.images?.[0] ||
+                          displayedImage ||
+                          product.images?.[0] ||
+                          '',
+                      });
                       onClose();
                     }}
                     className="flex-1 py-3 px-4 rounded-xl bg-brand disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
@@ -860,7 +950,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       <div>
                         <div className="relative aspect-square bg-slate-50 border-b border-slate-100 p-2 flex items-center justify-center overflow-hidden">
                           <SafeImage
-                            src={rel.images?.[0] || ''}
+                            src={rel.color_variants?.[0]?.images?.[0] || rel.images?.[0] || ''}
                             alt={rel.title}
                             fallbackLabel={rel.title}
                             className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
@@ -913,7 +1003,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onAddToCart(rel.id, 1, false);
+                              const firstColor = rel.color_variants?.[0];
+                              onAddToCart(rel.id, 1, false, {
+                                size: rel.sizes?.[0] || '',
+                                color: firstColor?.name || '',
+                                colorHex: firstColor?.hex || '',
+                                image: firstColor?.images?.[0] || rel.images?.[0] || '',
+                              });
                             }}
                             className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-brand text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 transition"
                           >

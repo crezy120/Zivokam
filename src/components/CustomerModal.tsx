@@ -721,6 +721,29 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                       <p className="font-bold text-slate-800 text-xs leading-snug break-words group-hover:text-brand transition">
                                         {item.title}
                                       </p>
+                                      {(item.selectedColor || item.selectedSize) && (
+                                        <p className="text-[11px] font-semibold text-slate-600 mt-0.5 flex flex-wrap items-center gap-1.5">
+                                          {item.selectedColor && (
+                                            <span className="inline-flex items-center gap-1">
+                                              {item.selectedColorHex && (
+                                                <span
+                                                  className="w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+                                                  style={{ backgroundColor: item.selectedColorHex }}
+                                                />
+                                              )}
+                                              <span>{item.selectedColor}</span>
+                                            </span>
+                                          )}
+                                          {item.selectedColor && item.selectedSize && (
+                                            <span aria-hidden="true" className="text-slate-300">·</span>
+                                          )}
+                                          {item.selectedSize && (
+                                            <span>
+                                              {t.sizeLabel}: <strong className="text-slate-800">{item.selectedSize}</strong>
+                                            </span>
+                                          )}
+                                        </p>
+                                      )}
                                       <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                                         {t.qtyLabel}{' '}
                                         <strong className="text-slate-700">{item.qty}</strong> × ₹

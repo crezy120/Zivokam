@@ -1,6 +1,20 @@
 import React, { useState } from 'react';
-import { BellRing, ChevronDown, ChevronUp, Copy, Link2, MessageCircle, Trash2 } from 'lucide-react';
-import { Category, Product, StockNotifyMap } from '../../types/store';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BellRing,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Link2,
+  MessageCircle,
+  Palette,
+  Plus,
+  Trash2,
+} from 'lucide-react';
+import { Category, Product, ProductColorVariant, StockNotifyMap } from '../../types/store';
 import { STORAGE_BUCKET_SQL } from '../../data/defaults';
 import {
   compressProductPhotoToDataUrl,
@@ -8,11 +22,28 @@ import {
   decodeProductSpec,
   encodeProductSpec,
   formatDateIN,
+  normalizeColorVariants,
   normalizeImageList,
   parseProductImageUrls,
   resizeIconFileToDataUrl,
 } from '../../utils/vault';
 import { CategoryIcon, SafeImage } from '../SafeImage';
+
+const COLOR_PRESETS: Array<{ name: string; hex: string }> = [
+  { name: 'Acid Black', hex: '#1f2937' },
+  { name: 'Black', hex: '#111827' },
+  { name: 'Dark Green', hex: '#14532d' },
+  { name: 'Maroon', hex: '#7f1d1d' },
+  { name: 'Olive', hex: '#4d5d33' },
+  { name: 'Navy Blue', hex: '#1e3a8a' },
+  { name: 'White', hex: '#f8fafc' },
+  { name: 'Heather Grey', hex: '#6b7280' },
+  { name: 'Beige', hex: '#d6c7b2' },
+  { name: 'Sky Blue', hex: '#0284c7' },
+  { name: 'Mustard', hex: '#ca8a04' },
+  { name: 'Red', hex: '#dc2626' },
+  { name: 'Pink', hex: '#db2777' },
+];
 
 const DEFAULT_SPEC_LABELS = {
   s1: 'Material / Fabric',
@@ -115,6 +146,9 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [sizesStr, setSizesStr] = useState('');
   const [galleryUrl, setGalleryUrl] = useState('');
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [colorVariants, setColorVariants] = useState<ProductColorVariant[]>([]);
+  const [variantUrlInputs, setVariantUrlInputs] = useState<Record<string, string>>({});
+  const [uploadingVariantId, setUploadingVariantId] = useState<string>('');
   const [brokenDraftUrls, setBrokenDraftUrls] = useState<Record<string, boolean>>({});
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [showBucketSqlHelp, setShowBucketSqlHelp] = useState(false);
@@ -215,6 +249,156 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     }
   };
 
+  const makeFirstGalleryImage = (idx: number) => {
+    if (idx <= 0) return;
+    setGalleryImages((prev) => {
+      if (idx >= prev.length) return prev;
+      const picked = prev[idx];
+      return [picked, ...prev.filter((_, i) => i !== idx)];
+    });
+  };
+
+  const moveGalleryImage = (idx: number, dir: -1 | 1) => {
+    setGalleryImages((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[target];
+      copy[target] = temp;
+      return copy;
+    });
+  };
+
+  const makeFirstVariantImage = (variantId: string, imgIdx: number) => {
+    if (imgIdx <= 0) return;
+    setColorVariants((prev) =>
+      prev.map((v) => {
+        if (v.id !== variantId || imgIdx >= v.images.length) return v;
+        const picked = v.images[imgIdx];
+        return { ...v, images: [picked, ...v.images.filter((_, i) => i !== imgIdx)] };
+      })
+    );
+  };
+
+  const moveVariantImage = (variantId: string, imgIdx: number, dir: -1 | 1) => {
+    setColorVariants((prev) =>
+      prev.map((v) => {
+        if (v.id !== variantId) return v;
+        const target = imgIdx + dir;
+        if (target < 0 || target >= v.images.length) return v;
+        const copy = [...v.images];
+        const temp = copy[imgIdx];
+        copy[imgIdx] = copy[target];
+        copy[target] = temp;
+        return { ...v, images: copy };
+      })
+    );
+  };
+
+  const handleAddColorVariant = (preset?: { name: string; hex: string }) => {
+    const newId = `clr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (
+      preset &&
+      colorVariants.some((c) => c.name.trim().toLowerCase() === preset.name.toLowerCase())
+    ) {
+      onToast(`"${preset.name}" color already added below — upload its photos there.`, 'info');
+      return;
+    }
+    setColorVariants((prev) => [
+      ...prev,
+      {
+        id: newId,
+        name: preset?.name || '',
+        hex: preset?.hex || '#1f2937',
+        images: [],
+      },
+    ]);
+  };
+
+  const handleAddVariantUrl = (variantId: string) => {
+    const clean = (variantUrlInputs[variantId] || '').trim();
+    if (!clean) return;
+    const { urls, rejectedBlob, rejectedInvalid } = parseProductImageUrls(clean);
+    if (rejectedBlob > 0) {
+      onToast(
+        'Temporary blob: link save nahi hota. Direct https:// image link ya "Choose files" use karein.',
+        'error'
+      );
+      return;
+    }
+    if (urls.length === 0) {
+      onToast(
+        rejectedInvalid > 0
+          ? 'Valid image URL (https://...) paste karein.'
+          : 'Please paste an image URL first.',
+        'error'
+      );
+      return;
+    }
+    setColorVariants((prev) =>
+      prev.map((v) =>
+        v.id === variantId ? { ...v, images: normalizeImageList([...v.images, ...urls]) } : v
+      )
+    );
+    setVariantUrlInputs((prev) => ({ ...prev, [variantId]: '' }));
+  };
+
+  const handleVariantFiles = async (
+    variantId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setUploadingVariantId(variantId);
+    try {
+      let cloudLinkCount = 0;
+      let needsBucketSql = false;
+      const resolvedUrls: string[] = [];
+
+      for (const f of files) {
+        if (onUploadMedia) {
+          const res = await onUploadMedia(f, 'products', 900);
+          if (res.url) resolvedUrls.push(res.url);
+          if (res.viaCloud) cloudLinkCount += 1;
+          if (res.bucketSetupNeeded) needsBucketSql = true;
+        } else {
+          const dataUrl = await compressProductPhotoToDataUrl(f, 900);
+          if (dataUrl) resolvedUrls.push(dataUrl);
+        }
+      }
+
+      if (!resolvedUrls.length) {
+        onToast('Photo read nahi ho payi — dubara try karein.', 'error');
+        return;
+      }
+
+      setColorVariants((prev) =>
+        prev.map((v) =>
+          v.id === variantId
+            ? { ...v, images: normalizeImageList([...v.images, ...resolvedUrls]) }
+            : v
+        )
+      );
+
+      if (needsBucketSql) {
+        setShowBucketSqlHelp(true);
+        onToast(
+          'Storage Bucket SQL ek baar run karein (upar Copy button hai) — tab auto-link banega!',
+          'info'
+        );
+      } else if (cloudLinkCount > 0) {
+        setShowBucketSqlHelp(false);
+        onToast(`${cloudLinkCount} color photo(s) Supabase Link ready!`, 'success');
+      } else {
+        onToast(`${resolvedUrls.length} color photo(s) added!`, 'success');
+      }
+    } finally {
+      setUploadingVariantId('');
+    }
+  };
+
   const resetForm = () => {
     setEditingId('');
     setTitle('');
@@ -224,6 +408,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setSizesStr('');
     setGalleryUrl('');
     setGalleryImages([]);
+    setColorVariants([]);
+    setVariantUrlInputs({});
     setBrokenDraftUrls({});
     setSpec1Label(DEFAULT_SPEC_LABELS.s1);
     setMaterial('');
@@ -249,6 +435,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setSizesStr((p.sizes || []).join(', '));
     setGalleryUrl('');
     setGalleryImages(normalizeImageList(p.images));
+    setColorVariants(normalizeColorVariants(p.color_variants));
+    setVariantUrlInputs({});
     setBrokenDraftUrls({});
     setSpec1Label(s1.label);
     setMaterial(s1.value);
@@ -290,6 +478,36 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
       }
     }
 
+    // Merge any un-submitted URL inputs typed inside color variant rows
+    let nextVariants = [...colorVariants];
+    for (let i = 0; i < nextVariants.length; i += 1) {
+      const v = nextVariants[i];
+      const vPending = (variantUrlInputs[v.id] || '').trim();
+      if (vPending) {
+        const { urls, rejectedBlob } = parseProductImageUrls(vPending);
+        if (rejectedBlob > 0) {
+          onToast(
+            `Color "${v.name || i + 1}" me temporary blob: link save nahi hota.`,
+            'error'
+          );
+          return;
+        }
+        if (urls.length > 0) {
+          nextVariants[i] = { ...v, images: normalizeImageList([...v.images, ...urls]) };
+        }
+      }
+    }
+    const cleanVariants = normalizeColorVariants(nextVariants);
+
+    // If user uploaded photos only inside Color Variants, automatically fill main gallery thumbnails
+    if (finalImages.length === 0 && cleanVariants.length > 0) {
+      finalImages = normalizeImageList(cleanVariants.flatMap((v) => v.images.slice(0, 1)));
+    }
+
+    const missingPhotoColors = cleanVariants
+      .filter((v) => v.images.length === 0)
+      .map((v) => v.name);
+
     setSavingProduct(true);
     try {
       const ok = await onSaveProduct(
@@ -305,6 +523,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
             .map((s) => s.trim())
             .filter(Boolean),
           images: finalImages,
+          color_variants: cleanVariants,
           material: encodeProductSpec(spec1Label, material, DEFAULT_SPEC_LABELS.s1),
           dimensions: encodeProductSpec(spec2Label, dimensions, DEFAULT_SPEC_LABELS.s2),
           care: encodeProductSpec(spec3Label, care, DEFAULT_SPEC_LABELS.s3),
@@ -314,6 +533,12 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         editingId || undefined
       );
       if (ok !== false) {
+        if (missingPhotoColors.length > 0) {
+          onToast(
+            `Saved! Note: ${missingPhotoColors.join(', ')} me 0 photo hai — color select par alag T-shirt dikhane ke liye Edit karke har color box me uski photo upload karein.`,
+            'info'
+          );
+        }
         resetForm();
       }
     } finally {
@@ -822,63 +1047,404 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2.5">
-            {galleryImages.length === 0 ? (
-              <span className="text-xs text-slate-400">
-                No photos added yet. Add URLs or upload photos above.
+          <div className="space-y-1.5">
+            {galleryImages.length > 1 && (
+              <p className="text-[11px] font-semibold text-slate-600">
+                Front photo ko sabse pehle dikhane ke liye us par{' '}
+                <span className="font-extrabold text-slate-900">Set 1st</span> ya{' '}
+                <span className="font-extrabold text-slate-900">← / →</span> dabayein.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2.5">
+              {galleryImages.length === 0 ? (
+                <span className="text-xs text-slate-400">
+                  No photos added yet. Add URLs or upload photos above.
+                </span>
+              ) : (
+                galleryImages.map((src, idx) => {
+                  const isCloudLink = /^https?:\/\//i.test(src);
+                  const isFirst = idx === 0;
+                  return (
+                    <div
+                      key={`${src.slice(0, 40)}-${idx}`}
+                      className={`w-24 rounded-xl border bg-white p-1 space-y-1 ${
+                        brokenDraftUrls[src]
+                          ? 'border-amber-500'
+                          : isFirst
+                          ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                          : 'border-slate-300'
+                      }`}
+                    >
+                      <div className="relative w-full h-20 rounded-lg overflow-hidden bg-slate-50">
+                        <SafeImage
+                          src={src}
+                          alt={`Draft ${idx + 1}`}
+                          className="w-full h-full object-contain p-0.5"
+                          onImageFail={() =>
+                            setBrokenDraftUrls((prev) => ({ ...prev, [src]: true }))
+                          }
+                        />
+                        <span
+                          className={`absolute top-0.5 left-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                            isFirst
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-slate-900/75 text-white'
+                          }`}
+                        >
+                          {isFirst ? '1st' : `#${idx + 1}`}
+                        </span>
+                        {brokenDraftUrls[src] ? (
+                          <span
+                            title="Image link load nahi ho rahi — file upload ya dusra URL try karein"
+                            className="absolute inset-x-0 bottom-0 bg-amber-500/95 text-[8px] font-extrabold text-slate-950 text-center leading-tight py-0.5"
+                          >
+                            Blocked Link
+                          </span>
+                        ) : (
+                          <span
+                            title={isCloudLink ? src : 'Compressed inline image'}
+                            className={`absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded text-[8px] font-extrabold inline-flex items-center gap-0.5 ${
+                              isCloudLink
+                                ? 'bg-emerald-600/90 text-white'
+                                : 'bg-slate-800/80 text-white'
+                            }`}
+                          >
+                            {isCloudLink && <Link2 className="w-2 h-2" />}
+                            <span>{isCloudLink ? 'Link' : 'Local'}</span>
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          aria-label="Remove gallery photo"
+                          className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-xs font-bold leading-none flex items-center justify-center"
+                        >
+                          ×
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => moveGalleryImage(idx, -1)}
+                          title="Move Left"
+                          aria-label="Move photo left"
+                          className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                        >
+                          <ArrowLeft className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isFirst}
+                          onClick={() => makeFirstGalleryImage(idx)}
+                          className={`flex-1 py-0.5 rounded text-[9px] font-extrabold inline-flex items-center justify-center gap-0.5 transition ${
+                            isFirst
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-slate-900 hover:bg-brand text-white'
+                          }`}
+                        >
+                          {isFirst ? (
+                            <>
+                              <Check className="w-2.5 h-2.5" />
+                              <span>1st</span>
+                            </>
+                          ) : (
+                            <span>Set 1st</span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === galleryImages.length - 1}
+                          onClick={() => moveGalleryImage(idx, 1)}
+                          title="Move Right"
+                          aria-label="Move photo right"
+                          className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                        >
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Multi-Color Variants Uploader */}
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-brand" />
+                <span>Product Color Variants (Optional — Qikink Multi-Color Mockups)</span>
               </span>
-            ) : (
-              galleryImages.map((src, idx) => {
-                const isCloudLink = /^https?:\/\//i.test(src);
-                return (
-                  <div
-                    key={`${src.slice(0, 40)}-${idx}`}
-                    className={`relative w-16 h-16 rounded-xl border overflow-hidden bg-white ${
-                      brokenDraftUrls[src] ? 'border-amber-500' : 'border-slate-300'
-                    }`}
-                  >
-                    <SafeImage
-                      src={src}
-                      alt={`Draft ${idx + 1}`}
-                      className="w-full h-full object-contain p-0.5"
-                      onImageFail={() =>
-                        setBrokenDraftUrls((prev) => ({ ...prev, [src]: true }))
-                      }
-                    />
-                    {brokenDraftUrls[src] ? (
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Ek hi product me jitne chaho color add karein (jaise Acid Black, Dark Green, Maroon, Olive) aur har color ki Front/Back photos select karein — customer color dot dabakar wahi color dekh payega!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleAddColorVariant()}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Custom Color</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-bold text-slate-500 mr-1">Quick Add Color:</span>
+            {COLOR_PRESETS.map((preset) => {
+              const alreadyAdded = colorVariants.some(
+                (v) => v.name.trim().toLowerCase() === preset.name.toLowerCase()
+              );
+              return (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => handleAddColorVariant(preset)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                    alreadyAdded
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-white border-slate-200 hover:border-brand text-slate-700'
+                  }`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                    style={{ backgroundColor: preset.hex }}
+                  />
+                  <span>{preset.name}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {colorVariants.length === 0 ? (
+            <p className="text-[11px] text-slate-400 italic">
+              Abhi koi alag color variant add nahi hai. Upar kisi color par click karein ya "+ Add Custom Color" dabayein.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {colorVariants.map((variant, vIdx) => (
+                <div
+                  key={variant.id}
+                  className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+                      <input
+                        type="color"
+                        value={variant.hex}
+                        onChange={(e) =>
+                          setColorVariants((prev) =>
+                            prev.map((v) =>
+                              v.id === variant.id ? { ...v, hex: e.target.value } : v
+                            )
+                          )
+                        }
+                        title="Pick Swatch Color"
+                        className="w-8 h-8 rounded-lg border border-slate-300 p-0.5 bg-white cursor-pointer shrink-0"
+                      />
+                      <input
+                        type="text"
+                        value={variant.name}
+                        onChange={(e) =>
+                          setColorVariants((prev) =>
+                            prev.map((v) =>
+                              v.id === variant.id ? { ...v, name: e.target.value } : v
+                            )
+                          )
+                        }
+                        placeholder={`Color Name #${vIdx + 1} (e.g. Maroon, Acid Black)`}
+                        className="flex-1 min-w-[160px] px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
                       <span
-                        title="Image link load nahi ho rahi — file upload ya dusra URL try karein"
-                        className="absolute inset-x-0 bottom-0 bg-amber-500/95 text-[8px] font-extrabold text-slate-950 text-center leading-tight py-0.5"
-                      >
-                        Blocked Link
-                      </span>
-                    ) : (
-                      <span
-                        title={isCloudLink ? src : 'Compressed inline image'}
-                        className={`absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded text-[8px] font-extrabold inline-flex items-center gap-0.5 ${
-                          isCloudLink
-                            ? 'bg-emerald-600/90 text-white'
-                            : 'bg-slate-800/80 text-white'
+                        className={`text-[11px] font-bold tabular-nums ${
+                          variant.images.length === 0 ? 'text-amber-700' : 'text-emerald-700'
                         }`}
                       >
-                        {isCloudLink && <Link2 className="w-2 h-2" />}
-                        <span>{isCloudLink ? 'Link' : 'Local'}</span>
+                        {variant.images.length} photo(s)
                       </span>
-                    )}
+                    </div>
+
                     <button
                       type="button"
                       onClick={() =>
-                        setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                        setColorVariants((prev) => prev.filter((v) => v.id !== variant.id))
                       }
-                      className="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-rose-600 text-white text-xs font-bold leading-none flex items-center justify-center"
+                      className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
                     >
-                      ×
+                      <Trash2 className="w-3 h-3" />
+                      <span>Remove Color</span>
                     </button>
                   </div>
-                );
-              })
-            )}
-          </div>
+
+                  {variant.images.length === 0 && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Is color ({variant.name || `#${vIdx + 1}`}) ki apni photos niche{' '}
+                        <strong>"Choose files (Front/Back)"</strong> se upload karein — warna customer ke click karne par purani/default photo hi dikhegi.
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="url"
+                      value={variantUrlInputs[variant.id] || ''}
+                      onChange={(e) =>
+                        setVariantUrlInputs((prev) => ({
+                          ...prev,
+                          [variant.id]: e.target.value,
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddVariantUrl(variant.id);
+                        }
+                      }}
+                      placeholder={`Paste ${variant.name || 'this color'} image URL (https://...)`}
+                      className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-brand"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddVariantUrl(variant.id)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-[11px] font-bold"
+                    >
+                      + Add URL
+                    </button>
+                    <label className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold cursor-pointer">
+                      {uploadingVariantId === variant.id ? 'Uploading...' : 'Choose files (Front/Back)'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        onChange={(e) => handleVariantFiles(variant.id, e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  {variant.images.length > 0 && (
+                    <div className="space-y-1.5 pt-0.5">
+                      {variant.images.length > 1 && (
+                        <p className="text-[10px] font-semibold text-slate-500">
+                          Jo photo sabse pehle dikhani hai (Front), us par <strong>Set 1st</strong> dabayein.
+                        </p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        {variant.images.map((src, imgIdx) => {
+                          const isCloudLink = /^https?:\/\//i.test(src);
+                          const isFirst = imgIdx === 0;
+                          return (
+                            <div
+                              key={`${variant.id}-${src.slice(0, 32)}-${imgIdx}`}
+                              className={`w-24 rounded-lg border bg-white p-1 space-y-1 ${
+                                isFirst
+                                  ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                                  : 'border-slate-300'
+                              }`}
+                            >
+                              <div className="relative w-full h-20 rounded-md overflow-hidden bg-slate-50">
+                                <SafeImage
+                                  src={src}
+                                  alt={`${variant.name || 'Color'} ${imgIdx + 1}`}
+                                  className="w-full h-full object-contain p-0.5"
+                                />
+                                <span
+                                  className={`absolute top-0.5 left-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                                    isFirst
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-900/75 text-white'
+                                  }`}
+                                >
+                                  {isFirst ? '1st' : `#${imgIdx + 1}`}
+                                </span>
+                                <span
+                                  className={`absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded text-[8px] font-extrabold ${
+                                    isCloudLink
+                                      ? 'bg-emerald-600/90 text-white'
+                                      : 'bg-slate-800/80 text-white'
+                                  }`}
+                                >
+                                  {isCloudLink ? 'Link' : 'Local'}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setColorVariants((prev) =>
+                                      prev.map((v) =>
+                                        v.id === variant.id
+                                          ? {
+                                              ...v,
+                                              images: v.images.filter((_, idx) => idx !== imgIdx),
+                                            }
+                                          : v
+                                      )
+                                    )
+                                  }
+                                  aria-label="Remove color photo"
+                                  className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center"
+                                >
+                                  ×
+                                </button>
+                              </div>
+                              <div className="flex items-center justify-between gap-1">
+                                <button
+                                  type="button"
+                                  disabled={imgIdx === 0}
+                                  onClick={() => moveVariantImage(variant.id, imgIdx, -1)}
+                                  title="Move Left"
+                                  aria-label="Move color photo left"
+                                  className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                >
+                                  <ArrowLeft className="w-3 h-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isFirst}
+                                  onClick={() => makeFirstVariantImage(variant.id, imgIdx)}
+                                  className={`flex-1 py-0.5 rounded text-[9px] font-extrabold inline-flex items-center justify-center gap-0.5 transition ${
+                                    isFirst
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : 'bg-slate-900 hover:bg-brand text-white'
+                                  }`}
+                                >
+                                  {isFirst ? (
+                                    <>
+                                      <Check className="w-2.5 h-2.5" />
+                                      <span>1st</span>
+                                    </>
+                                  ) : (
+                                    <span>Set 1st</span>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={imgIdx === variant.images.length - 1}
+                                  onClick={() => moveVariantImage(variant.id, imgIdx, 1)}
+                                  title="Move Right"
+                                  aria-label="Move color photo right"
+                                  className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                >
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
@@ -1011,7 +1577,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         <div className="flex items-center gap-3">
           <button
             type="button"
-            disabled={savingProduct || uploadingPhotos}
+            disabled={savingProduct || uploadingPhotos || Boolean(uploadingVariantId)}
             onClick={handleSave}
             className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-bold"
           >
@@ -1116,7 +1682,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               >
                 <div className="flex items-center gap-3">
                   <SafeImage
-                    src={p.images?.[0]}
+                    src={p.color_variants?.[0]?.images?.[0] || p.images?.[0]}
                     alt={p.title}
                     className="w-14 h-14 rounded-xl object-contain p-0.5 bg-white border border-slate-200 shrink-0"
                   />
@@ -1146,6 +1712,23 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                         </span>
                       )}
                     </p>
+                    {p.color_variants && p.color_variants.length > 0 && (
+                      <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
+                        {p.color_variants.map((cv, cvIdx) => (
+                          <span
+                            key={`${cv.id}-${cvIdx}`}
+                            title={cv.name}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600"
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+                              style={{ backgroundColor: cv.hex }}
+                            />
+                            <span>{cv.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {notifyList.length > 0 && (
                       <div className="pt-0.5">
                         <button

@@ -22,7 +22,7 @@ import {
   StructuredAddress,
 } from '../types/store';
 import { EMPTY_STRUCTURED_ADDRESS } from '../data/defaults';
-import { formatStructuredAddress, isSameStructuredAddress } from '../utils/vault';
+import { formatStructuredAddress, getCartItemKey, isSameStructuredAddress } from '../utils/vault';
 import { AppLang, UI_DICT } from '../utils/i18n';
 import { loadRazorpayCheckoutScript, startRazorpayCheckout } from '../utils/razorpay';
 import { SafeImage } from './SafeImage';
@@ -115,10 +115,16 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const codMin = Number.isFinite(rawCodMin) ? Math.max(0, rawCodMin) : 299;
   const codEligible = subtotal > 0 && subtotal >= codMin;
 
+  const cartQtyByProdId = new Map<string, number>();
+  cart.forEach((it) => {
+    cartQtyByProdId.set(it.id, (cartQtyByProdId.get(it.id) || 0) + Number(it.qty || 0));
+  });
+
   const stockIssues = cart.filter((item) => {
     const prod = products.find((p) => p.id === item.id);
     if (!prod) return false;
-    return Number(prod.stock) <= 0 || Number(item.qty) > Number(prod.stock);
+    const totalForProd = cartQtyByProdId.get(item.id) || Number(item.qty || 0);
+    return Number(prod.stock) <= 0 || totalForProd > Number(prod.stock);
   });
 
   useEffect(() => {
@@ -423,13 +429,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <>
               <div className="space-y-3">
                 {cart.map((item, idx) => {
+                  const cartKey = getCartItemKey(item);
                   const liveProd = products.find((p) => p.id === item.id);
                   const liveStock = liveProd ? Number(liveProd.stock) : item.qty;
+                  const totalForProd = cartQtyByProdId.get(item.id) || item.qty;
                   const outOfStock = liveProd ? liveStock <= 0 : false;
-                  const overStock = liveProd ? !outOfStock && item.qty > liveStock : false;
+                  const overStock = liveProd ? !outOfStock && totalForProd > liveStock : false;
                   return (
                     <div
-                      key={`${item.id}-${idx}`}
+                      key={`${cartKey}-${idx}`}
                       className={`flex items-center gap-3 p-2.5 rounded-xl border ${
                         outOfStock || overStock
                           ? 'bg-rose-50 border-rose-300'
@@ -443,6 +451,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       />
                       <div className="flex-1 min-w-0">
                         <h4 className="text-xs font-bold text-slate-900 truncate">{item.title}</h4>
+                        {(item.selectedColor || item.selectedSize) && (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-600 mt-0.5">
+                            {item.selectedColor && (
+                              <span className="inline-flex items-center gap-1">
+                                {item.selectedColorHex && (
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+                                    style={{ backgroundColor: item.selectedColorHex }}
+                                  />
+                                )}
+                                <span>{item.selectedColor}</span>
+                              </span>
+                            )}
+                            {item.selectedColor && item.selectedSize && (
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                            )}
+                            {item.selectedSize && (
+                              <span>
+                                {t.sizeLabel}: <strong className="text-slate-800">{item.selectedSize}</strong>
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <p className="text-xs font-bold text-brand mt-0.5 tabular-nums">
                           ₹{item.price} × {item.qty} = ₹{item.price * item.qty}
                         </p>
@@ -465,7 +496,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <div className="flex items-center border border-slate-200 rounded-lg bg-white">
                         <button
                           type="button"
-                          onClick={() => onChangeQty(item.id, -1)}
+                          onClick={() => onChangeQty(cartKey, -1)}
                           className="px-2.5 py-1 text-xs font-bold hover:text-brand"
                         >
                           −
@@ -473,8 +504,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         <span className="px-2 text-xs font-bold tabular-nums">{item.qty}</span>
                         <button
                           type="button"
-                          disabled={outOfStock || (liveProd ? item.qty >= liveStock : false)}
-                          onClick={() => onChangeQty(item.id, 1)}
+                          disabled={outOfStock || (liveProd ? totalForProd >= liveStock : false)}
+                          onClick={() => onChangeQty(cartKey, 1)}
                           className="px-2.5 py-1 text-xs font-bold hover:text-brand disabled:opacity-35"
                         >
                           +

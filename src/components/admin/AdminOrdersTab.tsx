@@ -275,7 +275,12 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       o.customer_name,
       o.customer_phone,
       o.delivery_address || '',
-      o.items.map((i) => `${i.title} x${i.qty}`).join(' | '),
+      o.items
+        .map((i) => {
+          const variantStr = [i.selectedColor, i.selectedSize].filter(Boolean).join(' / ');
+          return `${i.title}${variantStr ? ` [${variantStr}]` : ''} x${i.qty}`;
+        })
+        .join(' | '),
       o.subtotal,
       o.shipping,
       o.discount,
@@ -541,6 +546,25 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                       />
                       <div className="min-w-0 flex-1">
                         <p className="font-semibold text-slate-800 text-xs truncate">{item.title}</p>
+                        {(item.selectedColor || item.selectedSize) && (
+                          <p className="text-[11px] font-semibold text-slate-700 mt-0.5 flex flex-wrap items-center gap-1.5">
+                            {item.selectedColor && (
+                              <span className="inline-flex items-center gap-1">
+                                {item.selectedColorHex && (
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border border-slate-300 shrink-0"
+                                    style={{ backgroundColor: item.selectedColorHex }}
+                                  />
+                                )}
+                                <span>Color: {item.selectedColor}</span>
+                              </span>
+                            )}
+                            {item.selectedColor && item.selectedSize && (
+                              <span aria-hidden="true" className="text-slate-300">·</span>
+                            )}
+                            {item.selectedSize && <span>Size: {item.selectedSize}</span>}
+                          </p>
+                        )}
                         <p className="text-[11px] text-slate-500 tabular-nums">
                           Qty: <strong className="text-slate-700">{item.qty}</strong> · ₹{item.price}{' '}
                           each

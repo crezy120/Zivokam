@@ -173,7 +173,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.5);
     order.items.forEach((item) => {
-      const titleLines = doc.splitTextToSize(pdfSafe(item.title), 270);
+      const variantLabel = [item.selectedColor, item.selectedSize].filter(Boolean).join(' / ');
+      const fullLabel = `${item.title}${variantLabel ? ` (${variantLabel})` : ''}`;
+      const titleLines = doc.splitTextToSize(pdfSafe(fullLabel), 270);
       const rowH = Math.max(20, titleLines.length * 13 + 6);
       if (y + rowH > 740) {
         doc.addPage();
@@ -332,14 +334,24 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {order.items.map((i, idx) => (
-                <tr key={idx}>
-                  <td className="py-2 font-semibold">{i.title}</td>
-                  <td className="py-2 text-center">{i.qty}</td>
-                  <td className="py-2 text-right">₹{i.price}</td>
-                  <td className="py-2 text-right font-bold">₹{i.price * i.qty}</td>
-                </tr>
-              ))}
+              {order.items.map((i, idx) => {
+                const variantLabel = [i.selectedColor, i.selectedSize].filter(Boolean).join(' · ');
+                return (
+                  <tr key={idx}>
+                    <td className="py-2 font-semibold">
+                      <span>{i.title}</span>
+                      {variantLabel && (
+                        <span className="block text-[11px] font-medium text-slate-500">
+                          {variantLabel}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 text-center">{i.qty}</td>
+                    <td className="py-2 text-right">₹{i.price}</td>
+                    <td className="py-2 text-right font-bold">₹{i.price * i.qty}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
 
