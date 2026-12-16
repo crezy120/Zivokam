@@ -109,8 +109,13 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
     settings.heroSubtitle ===
       'Direct factory prices on Home & Kitchen utilities, Fashion, Beauty Care & Organizers. Single piece or bulk orders — both at wholesale rates!';
 
-  const rawCodMin = Number(settings.codMinAmount ?? 299);
-  const codMin = Number.isFinite(rawCodMin) ? Math.max(0, rawCodMin) : 299;
+  const rawCodMin = Number(settings.codMinAmount ?? 0);
+  const codMin =
+    settings.codUnlockAll !== false
+      ? 0
+      : Number.isFinite(rawCodMin)
+      ? Math.max(0, rawCodMin)
+      : 0;
 
   if (lang === 'en') {
     return {
@@ -125,7 +130,7 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
         ? 'Direct factory prices on Home & Kitchen utilities, Fashion, Beauty Care & Organizers. Single piece or bulk orders — both at wholesale rates!'
         : settings.heroSubtitle,
       trust3:
-        settings.trust3 === 'COD Above ₹299'
+        settings.trust3 === 'COD Above ₹299' || settings.trust3 === 'COD on All Orders'
           ? codMin <= 0
             ? 'COD on All Orders'
             : `COD Above ₹${codMin}`
@@ -183,7 +188,7 @@ export function localizeStoreSettings(settings: StoreSettings, lang: AppLang): S
         ? 'पूरे भारत में तेज़ डिलीवरी'
         : settings.trust2,
     trust3:
-      settings.trust3 === 'COD Above ₹299'
+      settings.trust3 === 'COD Above ₹299' || settings.trust3 === 'COD on All Orders'
         ? codMin <= 0
           ? 'सभी ऑर्डर पर COD उपलब्ध'
           : `₹${codMin} से ऊपर COD उपलब्ध`
@@ -416,6 +421,10 @@ export const UI_DICT = {
     free: 'FREE',
     addMoreForFreeDelivery: (amt: number) => `Add ₹${amt} more for free delivery`,
     couponDiscount: 'Coupon Discount',
+    codHandlingFee: 'COD Handling Fee',
+    codExtraFeeBadge: (amt: number) => `+₹${amt} COD Fee`,
+    saveOnOnlineBadge: (amt: number) => `Save ₹${amt} COD Fee`,
+    joinWhatsappGroupBtn: 'Join WhatsApp Deals Group',
     payableAmount: 'Payable Amount',
     selectPaymentMode: 'Select Payment Mode',
     upiQrPayment: 'Online Payment (Razorpay)',
@@ -424,8 +433,14 @@ export const UI_DICT = {
     codLabel: 'Cash on Delivery (COD)',
     unlocked: 'Unlocked',
     minPrefix: 'Min',
-    codEligibleText: (sub: number, min: number) =>
-      min <= 0 ? `Available on all orders (Subtotal ₹${sub})` : `Eligible (Subtotal ₹${sub} ≥ ₹${min})`,
+    codEligibleText: (sub: number, min: number, codFee = 0) =>
+      min <= 0
+        ? codFee > 0
+          ? `Open for all orders (+₹${codFee} COD fee added automatically)`
+          : `Available on all orders (Subtotal ₹${sub})`
+        : codFee > 0
+        ? `Eligible (Subtotal ₹${sub} ≥ ₹${min}) · +₹${codFee} COD fee`
+        : `Eligible (Subtotal ₹${sub} ≥ ₹${min})`,
     codIneligibleText: (amt: number) => `Add ₹${amt} more to enable COD`,
     placingOrder: 'Placing Order...',
     placeOrder: 'Place Order',
@@ -731,6 +746,10 @@ export const UI_DICT = {
     free: 'मुफ़्त',
     addMoreForFreeDelivery: (amt: number) => `मुफ़्त डिलीवरी के लिए ₹${amt} का और सामान जोड़ें`,
     couponDiscount: 'कूपन छूट',
+    codHandlingFee: 'COD हैंडलिंग शुल्क',
+    codExtraFeeBadge: (amt: number) => `+₹${amt} COD शुल्क`,
+    saveOnOnlineBadge: (amt: number) => `₹${amt} COD शुल्क बचाएं`,
+    joinWhatsappGroupBtn: 'WhatsApp डील्स ग्रुप से जुड़ें',
     payableAmount: 'कुल देय राशि',
     selectPaymentMode: 'भुगतान का माध्यम चुनें',
     upiQrPayment: 'ऑनलाइन पेमेंट (Razorpay)',
@@ -739,8 +758,14 @@ export const UI_DICT = {
     codLabel: 'कैश ऑन डिलीवरी (COD)',
     unlocked: 'उपलब्ध',
     minPrefix: 'न्यूनतम',
-    codEligibleText: (sub: number, min: number) =>
-      min <= 0 ? `सभी ऑर्डर पर उपलब्ध (कुल राशि ₹${sub})` : `योग्य (कुल राशि ₹${sub} ≥ ₹${min})`,
+    codEligibleText: (sub: number, min: number, codFee = 0) =>
+      min <= 0
+        ? codFee > 0
+          ? `सभी ऑर्डर पर उपलब्ध (+₹${codFee} COD शुल्क अपने आप जुड़ेगा)`
+          : `सभी ऑर्डर पर उपलब्ध (कुल राशि ₹${sub})`
+        : codFee > 0
+        ? `योग्य (कुल राशि ₹${sub} ≥ ₹${min}) · +₹${codFee} COD शुल्क`
+        : `योग्य (कुल राशि ₹${sub} ≥ ₹${min})`,
     codIneligibleText: (amt: number) => `COD चालू करने के लिए ₹${amt} का और सामान जोड़ें`,
     placingOrder: 'ऑर्डर बुक हो रहा है...',
     placeOrder: 'ऑर्डर कन्फर्म करें',

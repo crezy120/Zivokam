@@ -1,34 +1,67 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   Bell,
   BellRing,
+  Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Lock,
   LogOut,
+  MessageSquare,
+  PackageCheck,
   ShieldAlert,
+  Store,
+  Truck,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
   Category,
   CouponCode,
   LifecycleConfig,
+  MarketplaceConfig,
   OrderRecord,
   OrderStatus,
   Product,
   ReturnRequest,
+  SellerAccount,
+  SellerCategoryRequest,
+  SellerHelpTicket,
+  SellerLedgerEntry,
+  SellerOrderFulfillmentMap,
   StockNotifyMap,
   StoreSettings,
   SupportTicket,
   VisitedCustomer,
 } from '../types/store';
+import {
+  ADMIN_RING_STORAGE_KEY,
+  loadOrderRingConfig,
+  ORDER_RING_PRESETS,
+  OrderRingConfig,
+  OrderRingPresetId,
+  playMessageChime,
+  playOrderRing,
+  saveOrderRingConfig,
+  unlockAudioEngine,
+} from '../utils/soundAlerts';
+import {
+  formatDateTimeIN,
+  getCustomerTicketThread,
+  getFulfillmentKey,
+  getOrderSellers,
+  getSellerTicketThread,
+} from '../utils/vault';
 import { AdminOrdersTab } from './admin/AdminOrdersTab';
 import { AdminCatalogTab } from './admin/AdminCatalogTab';
 import { AdminReturnsTab } from './admin/AdminReturnsTab';
 import { AdminReviewsTab } from './admin/AdminReviewsTab';
+import { AdminSellerSection, AdminSellersTab } from './admin/AdminSellersTab';
 import {
   AdminCouponsTab,
   AdminCustomersTab,
@@ -124,6 +157,7 @@ export const AdminPassModal: React.FC<AdminPassModalProps> = ({
  * ========================= */
 export type AdminTabKey =
   | 'orders'
+  | 'sellers'
   | 'products'
   | 'reviews'
   | 'coupons'
@@ -142,7 +176,14 @@ interface AdminDashboardProps {
   returnRequests: ReturnRequest[];
   tickets: SupportTicket[];
   visitedCustomers: VisitedCustomer[];
+  deletedCustomers?: string[];
   stockNotifyRequests?: StockNotifyMap;
+  marketplaceConfig: MarketplaceConfig;
+  sellers: SellerAccount[];
+  categoryRequests: SellerCategoryRequest[];
+  sellerFulfillments: SellerOrderFulfillmentMap;
+  sellerLedger: SellerLedgerEntry[];
+  sellerHelpTickets: SellerHelpTicket[];
   supabaseUrl: string;
   supabaseKey: string;
   cloudConnected: boolean;
@@ -161,6 +202,53 @@ interface AdminDashboardProps {
   ) => void;
   onDeleteOrder: (orderId: string) => void;
   onOpenInvoice: (order: OrderRecord) => void;
+  onSaveMarketplaceConfig: (next: MarketplaceConfig) => void;
+  onUpdateSellerStatus: (
+    sellerId: string,
+    status: SellerAccount['status'],
+    reason?: string
+  ) => void;
+  onDeleteSellerApplication: (sellerId: string) => void;
+  onUpdateSellerCommission: (sellerId: string, customCommissionPct: number | null) => void;
+  onResetSellerPin: (sellerId: string, newPin: string) => void;
+  onVerifyRtoAndUnblockSeller: (sellerId: string, note?: string) => void;
+  onSettleSellerPayout: (sellerId: string, payoutUtr: string) => void;
+  onApproveSellerProduct: (productId: string) => void;
+  onRejectSellerProduct: (productId: string, reason: string) => void;
+  onSaveSellerProductEdit: (
+    productId: string,
+    updates: {
+      title: string;
+      main_category: string;
+      sub_category: string;
+      mrp: number;
+      price: number;
+      stock: number;
+      weightGrams: number;
+      sizes: string[];
+      material: string;
+      dimensions: string;
+      care: string;
+      description: string;
+      images: string[];
+    },
+    approveNow: boolean
+  ) => Promise<boolean>;
+  onApproveCategoryRequest: (reqId: string, emojiOverride?: string) => void;
+  onRejectCategoryRequest: (reqId: string, note?: string) => void;
+  onDeleteCategoryRequest: (reqId: string) => void;
+  onMarkSellerOrderRto: (
+    orderId: string,
+    sellerId: string,
+    rtoCharge: number,
+    reason: string
+  ) => void;
+  onReplySellerHelpTicket: (
+    ticketId: string,
+    replyText: string,
+    nextStatus?: 'Replied' | 'Resolved' | 'Open'
+  ) => void;
+  onDeleteSellerHelpTicket: (ticketId: string) => void;
   onAddCategory: (name: string, emoji: string) => void;
   onUpdateCategoryEmoji: (catId: string, emoji: string) => void;
   onRemoveCategory: (catId: string) => void;
@@ -179,7 +267,11 @@ interface AdminDashboardProps {
   onApproveReturn: (retId: string, companyName: string, note: string) => void;
   onRejectReturn: (retId: string, reason: string) => void;
   onDeleteReturnRequest: (retId: string) => void;
-  onReplyTicket: (ticketId: string, replyText: string) => void;
+  onReplyTicket: (
+    ticketId: string,
+    replyText: string,
+    nextStatus?: 'Replied' | 'Resolved' | 'Open'
+  ) => void;
   onDeleteTicket: (ticketId: string) => void;
   onClearOrderLogEntry: (orderId: string) => void;
   onSaveSettings: (next: StoreSettings) => void;
@@ -210,12 +302,37 @@ interface AdminDashboardProps {
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
   const [activeTab, setActiveTab] = useState<AdminTabKey>('orders');
+  const [requestedSellerSection, setRequestedSellerSection] = useState<{
+    key: AdminSellerSection;
+    ts: number;
+  } | null>(null);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [alertFilter, setAlertFilter] = useState<'all' | 'seller_orders' | 'tickets' | 'stock'>(
+    'all'
+  );
+  const [ringOpen, setRingOpen] = useState(false);
+  const [ringCfg, setRingCfg] = useState<OrderRingConfig>(() =>
+    loadOrderRingConfig(ADMIN_RING_STORAGE_KEY)
+  );
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? window.Notification.permission
       : 'unsupported'
   );
+
+  const updateRingCfg = (patch: Partial<OrderRingConfig>) => {
+    setRingCfg((prev) => {
+      const next = { ...prev, ...patch };
+      saveOrderRingConfig(ADMIN_RING_STORAGE_KEY, next);
+      return next;
+    });
+  };
+
+  const jumpToSellerSection = (secKey: AdminSellerSection) => {
+    setActiveTab('sellers');
+    setRequestedSellerSection({ key: secKey, ts: Date.now() });
+    setAlertsOpen(false);
+  };
 
   // Modals for Admin Cancel, Approve Return, Reject Return, Proof Photo Zoom
   const [cancelModalOrderId, setCancelModalOrderId] = useState<string | null>(null);
@@ -314,8 +431,360 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
     }
   };
 
+  const openSellerTicketsCount = props.sellerHelpTickets.filter(
+    (tk) => tk.status === 'Open'
+  ).length;
+  const openCustomerTicketsCount = props.tickets.filter((tk) => tk.status === 'Open').length;
+
+  // Watch new orders, seller accepts/packing, and support chat messages in real-time
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const currentIds = new Set(props.orders.map((o) => o.id));
+    if (knownOrderIdsRef.current === null) {
+      knownOrderIdsRef.current = currentIds;
+      return;
+    }
+    const newOrders = props.orders.filter((o) => !knownOrderIdsRef.current!.has(o.id));
+    knownOrderIdsRef.current = currentIds;
+    if (newOrders.length > 0) {
+      const latest = newOrders[0];
+      if (ringCfg.enabled) {
+        playOrderRing(ringCfg.preset, ringCfg.volume);
+      }
+      props.onToast(
+        `New Order ${latest.id} from ${latest.customer_name} (₹${latest.total})!`,
+        'success'
+      );
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        window.Notification.permission === 'granted'
+      ) {
+        try {
+          new window.Notification(`${props.settings.storeName} — New Order ${latest.id}`, {
+            body: `${latest.customer_name} ordered ₹${latest.total} (${latest.payment_mode})`,
+          });
+        } catch {
+          // Ignore popup errors
+        }
+      }
+    }
+  }, [props.orders, ringCfg.enabled, ringCfg.preset, ringCfg.volume, props.onToast, props.settings.storeName]);
+
+  // Watch Seller Accept / Pack actions
+  const prevFulfillSnapRef = useRef<Record<string, { acc: boolean; pack: boolean }> | null>(null);
+  useEffect(() => {
+    const nextSnap: Record<string, { acc: boolean; pack: boolean }> = {};
+    Object.entries(props.sellerFulfillments).forEach(([k, f]) => {
+      nextSnap[k] = { acc: Boolean(f.sellerAccepted), pack: Boolean(f.packedReady) };
+    });
+    if (prevFulfillSnapRef.current === null) {
+      prevFulfillSnapRef.current = nextSnap;
+      return;
+    }
+    const prev = prevFulfillSnapRef.current;
+    let detected = '';
+    Object.entries(nextSnap).forEach(([k, val]) => {
+      const old = prev[k];
+      if (!old?.pack && val.pack) {
+        const f = props.sellerFulfillments[k];
+        detected = `${f?.sellerShopName || 'Seller'} packed Order ${f?.orderId || k} — Ready for Pickup!`;
+      } else if (!old?.acc && val.acc) {
+        const f = props.sellerFulfillments[k];
+        detected = `${f?.sellerShopName || 'Seller'} accepted Order ${f?.orderId || k}`;
+      }
+    });
+    prevFulfillSnapRef.current = nextSnap;
+    if (detected) {
+      if (ringCfg.enabled && ringCfg.ringOnTicket) {
+        playMessageChime(ringCfg.volume);
+      }
+      props.onToast(detected, 'info');
+    }
+  }, [props.sellerFulfillments, ringCfg.enabled, ringCfg.ringOnTicket, ringCfg.volume, props.onToast]);
+
+  // Watch incoming Customer/Seller messages on open tickets
+  const incomingTicketMsgCount = useMemo(() => {
+    const custMsgs = props.tickets.reduce(
+      (sum, t) => sum + getCustomerTicketThread(t).filter((m) => m.sender === 'customer').length,
+      0
+    );
+    const sellMsgs = props.sellerHelpTickets.reduce(
+      (sum, tk) => sum + getSellerTicketThread(tk).filter((m) => m.sender === 'seller').length,
+      0
+    );
+    return custMsgs + sellMsgs;
+  }, [props.tickets, props.sellerHelpTickets]);
+
+  const prevIncomingMsgRef = useRef<number>(incomingTicketMsgCount);
+  useEffect(() => {
+    if (incomingTicketMsgCount > prevIncomingMsgRef.current) {
+      if (ringCfg.enabled && ringCfg.ringOnTicket) {
+        playMessageChime(ringCfg.volume);
+      }
+      props.onToast('New Support Ticket / Chat message received!', 'info');
+    }
+    prevIncomingMsgRef.current = incomingTicketMsgCount;
+  }, [incomingTicketMsgCount, ringCfg.enabled, ringCfg.ringOnTicket, ringCfg.volume, props.onToast]);
+
+  // Unified Notification Items across Orders, Sellers, Tickets & Stock
+  const unifiedAlerts = useMemo(() => {
+    const list: Array<{
+      id: string;
+      category: 'seller_orders' | 'tickets' | 'stock';
+      tone: 'rose' | 'amber' | 'sky' | 'emerald';
+      badge: string;
+      title: string;
+      subtitle: string;
+      timeLabel: string;
+      onClick: () => void;
+    }> = [];
+
+    // 1. Orders with Seller fulfillment visibility
+    props.orders.forEach((order) => {
+      if (order.status === 'Cancelled' || order.status === 'Delivered') return;
+      const groups = getOrderSellers(order, props.products, props.sellers);
+      if (groups.length === 0) {
+        if (order.status === 'Pending') {
+          list.push({
+            id: `ord-direct-${order.id}`,
+            category: 'seller_orders',
+            tone: 'amber',
+            badge: 'New Order',
+            title: `Order ${order.id} · ₹${order.total}`,
+            subtitle: `${order.customer_name} (${order.payment_mode}) — Needs confirmation`,
+            timeLabel: formatDateTimeIN(order.created_at),
+            onClick: () => {
+              setActiveTab('orders');
+              setAlertsOpen(false);
+            },
+          });
+        }
+        return;
+      }
+      groups.forEach((g) => {
+        const ful = props.sellerFulfillments[getFulfillmentKey(order.id, g.sellerId)];
+        if (ful?.rtoMarked) return;
+        if (!ful?.sellerAccepted && !ful?.packedReady) {
+          list.push({
+            id: `ord-wait-${order.id}-${g.sellerId}`,
+            category: 'seller_orders',
+            tone: 'amber',
+            badge: 'Waiting Seller Accept',
+            title: `${g.sellerShopName} · ${order.id}`,
+            subtitle: `Seller has NOT accepted yet · ₹${g.grossAmount} (${order.payment_mode})`,
+            timeLabel: formatDateTimeIN(order.created_at),
+            onClick: () => jumpToSellerSection('orders'),
+          });
+        } else if (ful?.packedReady && order.status !== 'Shipped') {
+          list.push({
+            id: `ord-pack-${order.id}-${g.sellerId}`,
+            category: 'seller_orders',
+            tone: 'emerald',
+            badge: 'Packed & Ready 📦',
+            title: `${g.sellerShopName} · ${order.id}`,
+            subtitle: 'Seller packed parcel — add Shiprocket/Courier AWB tracking',
+            timeLabel: formatDateTimeIN(ful.packedAt || order.created_at),
+            onClick: () => jumpToSellerSection('orders'),
+          });
+        } else if (ful?.sellerAccepted && !ful?.packedReady) {
+          list.push({
+            id: `ord-acc-${order.id}-${g.sellerId}`,
+            category: 'seller_orders',
+            tone: 'sky',
+            badge: 'Seller Accepted ✓',
+            title: `${g.sellerShopName} · ${order.id}`,
+            subtitle: 'Seller accepted order — currently packing item',
+            timeLabel: formatDateTimeIN(ful.sellerAcceptedAt || order.created_at),
+            onClick: () => jumpToSellerSection('orders'),
+          });
+        }
+      });
+    });
+
+    // 2. Pending / Blocked Sellers, Pending Products & Category Requests
+    props.sellers.forEach((s) => {
+      if (s.status === 'pending') {
+        list.push({
+          id: `sel-pend-${s.id}`,
+          category: 'seller_orders',
+          tone: 'amber',
+          badge: s.reapplyNote ? 'Re-applied KYC' : 'New Seller KYC',
+          title: `${s.shopName} (${s.ownerName})`,
+          subtitle: s.reapplyNote || `${s.pickupCity}, ${s.pickupState} — Needs approval`,
+          timeLabel: formatDateTimeIN(s.updatedAt || s.createdAt),
+          onClick: () => jumpToSellerSection('sellers'),
+        });
+      } else if (s.status === 'blocked_rto') {
+        list.push({
+          id: `sel-rto-${s.id}`,
+          category: 'seller_orders',
+          tone: 'rose',
+          badge: s.rtoUnblockRequested ? 'UTR Submitted' : 'RTO Blocked',
+          title: s.shopName,
+          subtitle: s.rtoUnblockRequested
+            ? `Verify UTR ${s.rtoUnblockUtr || ''} to unblock seller`
+            : 'Reached max unpaid RTO limit',
+          timeLabel: formatDateTimeIN(s.rtoUnblockRequestedAt || s.updatedAt || s.createdAt),
+          onClick: () => jumpToSellerSection('sellers'),
+        });
+      }
+    });
+
+    props.products
+      .filter((p) => Boolean(p.sellerId) && p.approvalStatus === 'pending')
+      .forEach((p) => {
+        list.push({
+          id: `prod-pend-${p.id}`,
+          category: 'seller_orders',
+          tone: 'amber',
+          badge: 'Product Review',
+          title: p.title,
+          subtitle: `${p.sellerShopName || 'Seller'} · ₹${p.price} — Approve or edit`,
+          timeLabel: 'Pending',
+          onClick: () => jumpToSellerSection('products'),
+        });
+      });
+
+    props.categoryRequests
+      .filter((c) => c.status === 'pending')
+      .forEach((c) => {
+        list.push({
+          id: `cat-pend-${c.id}`,
+          category: 'seller_orders',
+          tone: 'sky',
+          badge: 'Category Request',
+          title: `${c.suggestedEmoji || '🛍️'} ${c.categoryName}`,
+          subtitle: `Requested by ${c.sellerShopName}`,
+          timeLabel: formatDateTimeIN(c.createdAt),
+          onClick: () => jumpToSellerSection('categories'),
+        });
+      });
+
+    // 3. Open Seller & Customer Support Tickets + Return Proofs
+    props.sellerHelpTickets
+      .filter((tk) => tk.status !== 'Resolved')
+      .forEach((tk) => {
+        const thread = getSellerTicketThread(tk);
+        const last = thread[thread.length - 1];
+        list.push({
+          id: `stkt-${tk.id}`,
+          category: 'tickets',
+          tone: tk.status === 'Open' ? 'rose' : 'sky',
+          badge: tk.status === 'Open' ? 'Seller Ticket' : 'Seller Chat Open',
+          title: `${tk.sellerShopName} · ${tk.id}`,
+          subtitle: last?.text || tk.topic,
+          timeLabel: formatDateTimeIN(last?.createdAt || tk.createdAt),
+          onClick: () => jumpToSellerSection('tickets'),
+        });
+      });
+
+    props.tickets
+      .filter((tk) => tk.status !== 'Resolved')
+      .forEach((tk) => {
+        const thread = getCustomerTicketThread(tk);
+        const last = thread[thread.length - 1];
+        list.push({
+          id: `ctkt-${tk.id}`,
+          category: 'tickets',
+          tone: tk.status === 'Open' ? 'rose' : 'sky',
+          badge: tk.status === 'Open' ? 'Customer Ticket' : 'Customer Chat Open',
+          title: `${tk.customerName} · ${tk.id}`,
+          subtitle: last?.text || tk.topic,
+          timeLabel: formatDateTimeIN(last?.createdAt || tk.createdAt),
+          onClick: () => {
+            setActiveTab('returns');
+            setAlertsOpen(false);
+          },
+        });
+      });
+
+    props.returnRequests
+      .filter((r) => r.status === 'Return Requested')
+      .forEach((r) => {
+        list.push({
+          id: `ret-${r.id}`,
+          category: 'tickets',
+          tone: 'amber',
+          badge: 'Return Request',
+          title: `${r.customerName} · Order ${r.orderId}`,
+          subtitle: r.reason,
+          timeLabel: formatDateTimeIN(r.createdAt),
+          onClick: () => {
+            setActiveTab('returns');
+            setAlertsOpen(false);
+          },
+        });
+      });
+
+    // 4. Out-of-stock & Low-stock Alerts
+    outOfStockProducts.forEach((p) => {
+      const waitCount = notifyMap[p.id]?.length || 0;
+      list.push({
+        id: `oos-${p.id}`,
+        category: 'stock',
+        tone: 'rose',
+        badge: 'Out of Stock (0)',
+        title: p.title,
+        subtitle: waitCount > 0 ? `${waitCount} customer(s) waiting for restock` : 'Restock needed',
+        timeLabel: '0 left',
+        onClick: () => {
+          setActiveTab('products');
+          setAlertsOpen(false);
+        },
+      });
+    });
+
+    lowStockProducts.forEach((p) => {
+      list.push({
+        id: `low-${p.id}`,
+        category: 'stock',
+        tone: 'amber',
+        badge: `Low Stock (${p.stock})`,
+        title: p.title,
+        subtitle: 'Running low in catalog',
+        timeLabel: `${p.stock} left`,
+        onClick: () => {
+          setActiveTab('products');
+          setAlertsOpen(false);
+        },
+      });
+    });
+
+    return list;
+  }, [
+    props.orders,
+    props.products,
+    props.sellers,
+    props.sellerFulfillments,
+    props.categoryRequests,
+    props.sellerHelpTickets,
+    props.tickets,
+    props.returnRequests,
+    outOfStockProducts,
+    lowStockProducts,
+    notifyMap,
+  ]);
+
+  const urgentAlertCount = unifiedAlerts.filter(
+    (a) => a.tone === 'rose' || a.tone === 'amber'
+  ).length;
+
+  const sellerActionCount =
+    props.sellers.filter((s) => s.status === 'pending' || s.status === 'blocked_rto').length +
+    props.products.filter((p) => Boolean(p.sellerId) && p.approvalStatus === 'pending').length +
+    props.categoryRequests.filter((c) => c.status === 'pending').length +
+    openSellerTicketsCount;
+
   const tabs: Array<{ key: AdminTabKey; label: string }> = [
     { key: 'orders', label: 'Orders & Excel Export' },
+    {
+      key: 'sellers',
+      label:
+        sellerActionCount > 0
+          ? `Sell Hub · Seller Data (${sellerActionCount})`
+          : `Sell Hub · Seller Data (${props.sellers.length})`,
+    },
     {
       key: 'products',
       label:
@@ -332,8 +801,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
     {
       key: 'returns',
       label:
-        pendingReturnsCount > 0
-          ? `Returns & Complaints (${pendingReturnsCount})`
+        pendingReturnsCount + openCustomerTicketsCount > 0
+          ? `Returns & Complaints (${pendingReturnsCount + openCustomerTicketsCount})`
           : 'Returns & Complaints',
     },
     { key: 'editor', label: 'A-to-Z Store Editor' },
@@ -363,28 +832,78 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
           <div className="flex flex-wrap items-center gap-2 relative">
             <button
               type="button"
-              onClick={() => setAlertsOpen((prev) => !prev)}
+              onClick={() => setActiveTab(activeTab === 'sellers' ? 'orders' : 'sellers')}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition ${
+                activeTab === 'sellers'
+                  ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                  : 'bg-slate-800 hover:bg-emerald-700 text-emerald-300 hover:text-white border-emerald-700/70'
+              }`}
+              title="Dedicated Seller Only Workspace (Sellers, Orders, Helpline, Products & Payouts)"
+            >
+              <Store className="w-3.5 h-3.5" />
+              <span>{activeTab === 'sellers' ? '← Store Admin' : 'Sell · Seller Data'}</span>
+              {sellerActionCount > 0 && activeTab !== 'sellers' && (
+                <span className="px-1.5 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold tabular-nums">
+                  {sellerActionCount}
+                </span>
+              )}
+            </button>
+
+            {/* Order Ringtone Control Button */}
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudioEngine();
+                setRingOpen((prev) => !prev);
+                setAlertsOpen(false);
+              }}
+              className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
+                ringCfg.enabled
+                  ? 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+              }`}
+              title="Set Order Arrival Ringtone & Volume"
+            >
+              {ringCfg.enabled ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {ringCfg.enabled ? 'Order Ring ON' : 'Ring OFF'}
+              </span>
+            </button>
+
+            {/* Unified All Alerts & Seller Activity Bell */}
+            <button
+              type="button"
+              onClick={() => {
+                unlockAudioEngine();
+                setAlertsOpen((prev) => !prev);
+                setRingOpen(false);
+              }}
               className={`relative px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 border transition ${
-                outOfStockProducts.length > 0
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500 animate-pulse'
-                  : stockAlertCount > 0
+                urgentAlertCount > 0
                   ? 'bg-amber-500 hover:bg-amber-600 text-slate-950 border-amber-400'
+                  : unifiedAlerts.length > 0
+                  ? 'bg-sky-600 hover:bg-sky-700 text-white border-sky-500'
                   : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
               }`}
-              title="View Stock Alerts & Web Notifications"
+              title="View All Order, Seller, Ticket & Stock Notifications"
             >
-              {stockAlertCount > 0 ? (
+              {unifiedAlerts.length > 0 ? (
                 <BellRing className="w-3.5 h-3.5" />
               ) : (
                 <Bell className="w-3.5 h-3.5" />
               )}
-              <span>Stock Alerts</span>
-              {stockAlertCount > 0 && (
+              <span>Alerts</span>
+              {unifiedAlerts.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-white text-slate-900 text-[10px] font-extrabold tabular-nums">
-                  {stockAlertCount}
+                  {unifiedAlerts.length}
                 </span>
               )}
             </button>
+
             <button
               type="button"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
@@ -412,10 +931,116 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
               <span>Exit Admin</span>
             </button>
 
-            {alertsOpen && (
+            {/* Order Ringtone Popover */}
+            {ringOpen && (
               <div className="absolute right-0 top-12 z-50 w-80 sm:w-96 bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
                 <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
-                  <span className="font-extrabold">Inventory &amp; Out-of-Stock Alerts</span>
+                  <span className="font-extrabold flex items-center gap-1.5">
+                    <Volume2 className="w-4 h-4 text-amber-300" />
+                    <span>Order &amp; Activity Ring Settings</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRingOpen(false)}
+                    className="p-1 rounded hover:bg-white/10"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="p-4 space-y-3">
+                  <label className="flex items-center justify-between gap-2 font-bold text-slate-900 cursor-pointer">
+                    <span>Play Ring Automatically on New Order</span>
+                    <input
+                      type="checkbox"
+                      checked={ringCfg.enabled}
+                      onChange={(e) => {
+                        unlockAudioEngine();
+                        updateRingCfg({ enabled: e.target.checked });
+                      }}
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 font-semibold text-slate-700 cursor-pointer">
+                    <span>Chime on Seller Accept / Pack &amp; New Ticket</span>
+                    <input
+                      type="checkbox"
+                      checked={ringCfg.ringOnTicket}
+                      onChange={(e) => {
+                        unlockAudioEngine();
+                        updateRingCfg({ ringOnTicket: e.target.checked });
+                      }}
+                    />
+                  </label>
+
+                  <div className="space-y-1.5">
+                    <p className="font-bold text-slate-700">Select Order Ringtone:</p>
+                    <div className="space-y-1">
+                      {ORDER_RING_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            unlockAudioEngine();
+                            updateRingCfg({ preset: p.id as OrderRingPresetId, enabled: true });
+                            playOrderRing(p.id, ringCfg.volume);
+                          }}
+                          className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${
+                            ringCfg.preset === p.id
+                              ? 'border-brand bg-brand/5 text-slate-900'
+                              : 'border-slate-200 hover:bg-slate-50 text-slate-700'
+                          }`}
+                        >
+                          <div>
+                            <p className="font-bold">{p.label}</p>
+                            <p className="text-[10px] text-slate-500">{p.desc}</p>
+                          </div>
+                          {ringCfg.preset === p.id && (
+                            <Check className="w-4 h-4 text-brand shrink-0" />
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-600">
+                      <span>Ring Volume</span>
+                      <span>{Math.round(ringCfg.volume * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1}
+                      step={0.05}
+                      value={ringCfg.volume}
+                      onChange={(e) => updateRingCfg({ volume: Number(e.target.value) })}
+                      className="w-full accent-brand"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAudioEngine();
+                      playOrderRing(ringCfg.preset, ringCfg.volume);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Volume2 className="w-4 h-4 text-amber-300" />
+                    <span>Test Order Ring Now</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Unified Admin Notifications Center Popover */}
+            {alertsOpen && (
+              <div className="absolute right-0 top-12 z-50 w-80 sm:w-[440px] bg-white text-slate-900 rounded-2xl border border-slate-200 shadow-2xl overflow-hidden text-xs">
+                <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
+                  <span className="font-extrabold flex items-center gap-1.5">
+                    <BellRing className="w-4 h-4 text-amber-300" />
+                    <span>Admin Notifications &amp; Seller Activity ({unifiedAlerts.length})</span>
+                  </span>
                   <button
                     type="button"
                     onClick={() => setAlertsOpen(false)}
@@ -424,28 +1049,72 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-semibold text-slate-600">
-                    Web Push Alerts:
-                  </span>
-                  {notifPerm === 'granted' ? (
-                    <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
-                      Enabled on This Device
+
+                {/* Browser Push + Filter Bar */}
+                <div className="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      Device Push Alerts:
                     </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void handleEnableWebNotifications()}
-                      className="px-2.5 py-1 rounded-lg bg-brand text-white font-bold text-[11px]"
-                    >
-                      Enable Browser Alerts
-                    </button>
-                  )}
+                    {notifPerm === 'granted' ? (
+                      <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold text-[10px]">
+                        Enabled on This Device
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void handleEnableWebNotifications()}
+                        className="px-2.5 py-1 rounded-lg bg-brand text-white font-bold text-[11px]"
+                      >
+                        Enable Browser Alerts
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                    {(
+                      [
+                        { key: 'all' as const, label: `All (${unifiedAlerts.length})` },
+                        {
+                          key: 'seller_orders' as const,
+                          label: `Sellers & Orders (${
+                            unifiedAlerts.filter((a) => a.category === 'seller_orders').length
+                          })`,
+                        },
+                        {
+                          key: 'tickets' as const,
+                          label: `Tickets (${
+                            unifiedAlerts.filter((a) => a.category === 'tickets').length
+                          })`,
+                        },
+                        {
+                          key: 'stock' as const,
+                          label: `Stock (${
+                            unifiedAlerts.filter((a) => a.category === 'stock').length
+                          })`,
+                        },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        onClick={() => setAlertFilter(f.key)}
+                        className={`px-2.5 py-1 rounded-lg font-bold text-[11px] whitespace-nowrap transition ${
+                          alertFilter === f.key
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="max-h-72 overflow-y-auto divide-y divide-slate-100">
-                  {totalInterestedCount > 0 && (
+
+                <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                  {totalInterestedCount > 0 && alertFilter !== 'tickets' && (
                     <div className="px-4 py-2 bg-indigo-50 border-b border-indigo-200 flex items-center justify-between gap-2 text-[11px] font-bold text-indigo-900">
-                      <span>🔔 {totalInterestedCount} Customer Notify Request(s)</span>
+                      <span>{totalInterestedCount} Customer Notify Request(s)</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -458,69 +1127,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
                       </button>
                     </div>
                   )}
-                  {stockAlertCount === 0 ? (
-                    <p className="p-4 text-center text-slate-500 font-medium">
-                      All products are well stocked!
-                    </p>
-                  ) : (
-                    <>
-                      {outOfStockProducts.map((p, idx) => {
-                        const waitCount = notifyMap[p.id]?.length || 0;
-                        return (
-                          <div key={`${p.id}-${idx}`} className="p-3 bg-rose-50/70 flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1">
-                                <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-extrabold uppercase">
-                                  Out of Stock (0)
-                                </span>
-                                {waitCount > 0 && (
-                                  <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[9px] font-extrabold">
-                                    {waitCount} Interested
-                                  </span>
-                                )}
-                              </div>
-                              <p className="font-bold text-slate-900 truncate mt-1">{p.title}</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void props.onQuickRestock(p.id, 50)}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] shrink-0"
+
+                  {(() => {
+                    const visibleAlerts =
+                      alertFilter === 'all'
+                        ? unifiedAlerts
+                        : unifiedAlerts.filter((a) => a.category === alertFilter);
+
+                    if (visibleAlerts.length === 0) {
+                      return (
+                        <p className="p-6 text-center text-slate-500 font-medium">
+                          All clear! No pending alerts in this category.
+                        </p>
+                      );
+                    }
+
+                    return visibleAlerts.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={item.onClick}
+                        className="w-full p-3 text-left hover:bg-slate-50 transition flex items-start justify-between gap-2.5"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
+                                item.tone === 'rose'
+                                  ? 'bg-rose-600 text-white'
+                                  : item.tone === 'amber'
+                                  ? 'bg-amber-100 text-amber-900'
+                                  : item.tone === 'emerald'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-sky-100 text-sky-800'
+                              }`}
                             >
-                              +50 Stock
-                            </button>
-                          </div>
-                        );
-                      })}
-                      {lowStockProducts.map((p, idx) => (
-                        <div key={`${p.id}-${idx}`} className="p-3 bg-amber-50/60 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500 text-white text-[9px] font-extrabold uppercase">
-                              Low Stock ({p.stock} left)
+                              {item.badge}
                             </span>
-                            <p className="font-bold text-slate-900 truncate mt-1">{p.title}</p>
+                            <span className="font-bold text-slate-900 truncate">{item.title}</span>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => void props.onQuickRestock(p.id, Number(p.stock) + 50)}
-                            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold text-[11px] shrink-0"
-                          >
-                            +50 Stock
-                          </button>
+                          <p className="text-[11px] text-slate-600 truncate">{item.subtitle}</p>
                         </div>
-                      ))}
-                    </>
-                  )}
+                        <span className="text-[10px] font-semibold text-slate-400 whitespace-nowrap shrink-0">
+                          {item.timeLabel}
+                        </span>
+                      </button>
+                    ));
+                  })()}
                 </div>
-                <div className="p-2.5 bg-slate-50 border-t border-slate-200 text-center">
+
+                <div className="p-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => jumpToSellerSection('orders')}
+                    className="text-brand font-bold hover:underline"
+                  >
+                    Seller Orders →
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jumpToSellerSection('tickets')}
+                    className="text-slate-800 font-bold hover:underline"
+                  >
+                    Seller Tickets →
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveTab('products');
+                      setActiveTab('returns');
                       setAlertsOpen(false);
                     }}
-                    className="text-brand font-bold hover:underline"
+                    className="text-slate-800 font-bold hover:underline"
                   >
-                    Open Products &amp; Catalog →
+                    Customer Tickets →
                   </button>
                 </div>
               </div>
@@ -590,53 +1269,101 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
           </div>
         )}
 
-        {/* 5 KPI Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4 tabular-nums">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
-            <span className="text-[11px] font-bold uppercase text-slate-400">Net Sales Revenue</span>
-            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹{netSales}</p>
+        {/* 5 Store KPI Cards (Hidden inside dedicated Seller Data Workspace so ONLY Seller Data is shown) */}
+        {activeTab !== 'sellers' && (
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 sm:gap-4 tabular-nums">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400">Net Sales Revenue</span>
+              <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">₹{netSales}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400">Total Orders</span>
+              <p className="text-xl sm:text-2xl font-extrabold text-brand mt-1">
+                {props.orders.length}
+              </p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400">Catalog Categories</span>
+              <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
+                {props.categories.length}
+              </p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200">
+              <span className="text-[11px] font-bold uppercase text-slate-400">Store Products</span>
+              <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">
+                {props.products.length}
+              </p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 col-span-2 md:col-span-1">
+              <span className="text-[11px] font-bold uppercase text-slate-400">
+                New Customers (Offer Eligible)
+              </span>
+              <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
+                {newCustomersOfferCount}
+              </p>
+            </div>
           </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
-            <span className="text-[11px] font-bold uppercase text-slate-400">Total Orders</span>
-            <p className="text-xl sm:text-2xl font-extrabold text-brand mt-1">
-              {props.orders.length}
-            </p>
-          </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
-            <span className="text-[11px] font-bold uppercase text-slate-400">Catalog Categories</span>
-            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
-              {props.categories.length}
-            </p>
-          </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200">
-            <span className="text-[11px] font-bold uppercase text-slate-400">Store Products</span>
-            <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">
-              {props.products.length}
-            </p>
-          </div>
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 col-span-2 md:col-span-1">
-            <span className="text-[11px] font-bold uppercase text-slate-400">
-              New Customers (Offer Eligible)
-            </span>
-            <p className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1">
-              {newCustomersOfferCount}
-            </p>
-          </div>
-        </div>
+        )}
 
         {/* Active Tab View */}
         {activeTab === 'orders' && (
           <AdminOrdersTab
             orders={props.orders}
             products={props.products}
+            sellers={props.sellers}
+            fulfillments={props.sellerFulfillments}
+            marketplaceConfig={props.marketplaceConfig}
             lifecycleConfig={props.lifecycleConfig}
             pendingReturnsCount={pendingReturnsCount}
             onSaveLifecycleConfig={props.onSaveLifecycleConfig}
             onChangeOrderStatus={handleStatusSelect}
             onSaveOrderTracking={props.onSaveOrderTracking}
+            onMarkSellerOrderRto={props.onMarkSellerOrderRto}
             onDeleteOrder={props.onDeleteOrder}
             onOpenInvoice={props.onOpenInvoice}
             onJumpToReturns={() => setActiveTab('returns')}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'sellers' && (
+          <AdminSellersTab
+            marketplaceConfig={props.marketplaceConfig}
+            categories={props.categories}
+            sellers={props.sellers}
+            products={props.products}
+            orders={props.orders}
+            categoryRequests={props.categoryRequests}
+            fulfillments={props.sellerFulfillments}
+            ledger={props.sellerLedger}
+            sellerHelpTickets={props.sellerHelpTickets}
+            requestedSection={requestedSellerSection}
+            onSaveMarketplaceConfig={props.onSaveMarketplaceConfig}
+            onUpdateSellerStatus={props.onUpdateSellerStatus}
+            onDeleteSellerApplication={props.onDeleteSellerApplication}
+            onUpdateSellerCommission={props.onUpdateSellerCommission}
+            onResetSellerPin={props.onResetSellerPin}
+            onVerifyRtoAndUnblockSeller={props.onVerifyRtoAndUnblockSeller}
+            onSettleSellerPayout={props.onSettleSellerPayout}
+            onApproveSellerProduct={props.onApproveSellerProduct}
+            onRejectSellerProduct={props.onRejectSellerProduct}
+            onSaveSellerProductEdit={props.onSaveSellerProductEdit}
+            onApproveCategoryRequest={props.onApproveCategoryRequest}
+            onRejectCategoryRequest={props.onRejectCategoryRequest}
+            onDeleteCategoryRequest={props.onDeleteCategoryRequest}
+            onDeleteProduct={props.onDeleteProduct}
+            onDeleteOrder={props.onDeleteOrder}
+            onRequestCancelOrder={(orderId) => {
+              setCancelModalOrderId(orderId);
+              setCancelReasonText('');
+            }}
+            onAddCategory={props.onAddCategory}
+            onSaveOrderTracking={props.onSaveOrderTracking}
+            onMarkSellerOrderRto={props.onMarkSellerOrderRto}
+            onOpenInvoice={props.onOpenInvoice}
+            onReplySellerHelpTicket={props.onReplySellerHelpTicket}
+            onDeleteSellerHelpTicket={props.onDeleteSellerHelpTicket}
+            onUploadMedia={props.onUploadMedia}
             onToast={props.onToast}
           />
         )}
@@ -716,6 +1443,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
         {activeTab === 'customers' && (
           <AdminCustomersTab
             visitedCustomers={props.visitedCustomers}
+            deletedCustomers={props.deletedCustomers}
             orders={props.orders}
             products={props.products}
             onDeleteCustomer={props.onDeleteCustomer}

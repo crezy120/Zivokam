@@ -2,6 +2,7 @@ import {
   Category,
   CouponCode,
   LifecycleConfig,
+  MarketplaceConfig,
   Product,
   StoreSettings,
   StructuredAddress,
@@ -191,12 +192,14 @@ export const INITIAL_SETTINGS: StoreSettings = {
   catalogHeading: 'All Wholesale & ₹9 Deals',
   trust1: 'Starts at ₹9 Only',
   trust2: 'Pan-India Fast Delivery',
-  trust3: 'COD Above ₹299',
+  trust3: 'COD on All Orders',
   trust4: 'Lowest Price',
   trust5: '7 Days Easy Return',
   upiId: 'zivokam.wholesale@upi',
   upiName: 'ZIVOKAM',
-  codMinAmount: 299,
+  codMinAmount: 0,
+  codExtraFee: 29,
+  codUnlockAll: true,
   shippingCharge: 40,
   freeDeliveryAbove: 249,
   priceZoneUnder1: 9,
@@ -213,6 +216,7 @@ export const INITIAL_SETTINGS: StoreSettings = {
   termsPolicy: DEFAULT_TERMS_POLICY,
   phone: '+91 98765 43210',
   whatsappNumber: '',
+  whatsappGroupUrl: '',
   email: 'support@zivokam.in',
   address: 'Gala No. 14, Industrial Estate, Vasai East, Palghar, Maharashtra - 401208',
   copyright: '© 2026 Zivokam Retail & Wholesale Pvt. Ltd. All Rights Reserved.',
@@ -231,6 +235,22 @@ export const DEFAULT_LIFECYCLE_CONFIG: LifecycleConfig = {
   returnWindowDays: 7,
   returnPolicyText:
     'Return requests are accepted only within the configured return window from the delivery date. Once this period expires, the return option closes automatically. 4 clear photos and 1 product video are mandatory when submitting a return.',
+};
+
+export const DEFAULT_MARKETPLACE_CONFIG: MarketplaceConfig = {
+  enabled: true,
+  defaultCommissionPct: 15,
+  minCommissionRs: 40,
+  defaultShippingDeduction: 65,
+  defaultRtoCharge: 85,
+  maxUnpaidRtos: 2,
+  returnWindowDays: 5,
+  requireProductApproval: true,
+  sellerRulesText: `1. ₹0 Paid Ads — Free App Marketing Included: Sellers never have to spend ₹1 on product ads or catalog boosting. ZIVOKAM runs marketing & ads directly for the whole app so every visiting customer can search, browse, and buy your listed products organically.
+2. Pay Only When You Earn (Zero Listing Fee): Uploading products is 100% free with zero monthly rent. Low platform commission applies only on successfully delivered orders—no order means zero cost to you.
+3. Payment Settled After Delivery (5–6 Days): Customer payments for both Online and COD orders are collected safely by ZIVOKAM and settled automatically to your UPI within 5–6 days after delivery—transparent, fast, and never stuck.
+4. Transparent Net Payout & Doorstep Pickup: Exact Net Payout (Selling Price minus platform commission & courier pickup) is shown upfront while listing. ZIVOKAM arranges Shiprocket/courier pickup from your shop—just pack and print the Customer Invoice.
+5. Honest RTO & 2-RTO Protection: If an order (COD or Prepaid) returns undelivered (RTO), only the courier RTO charge (₹85 default) debits from your Seller Wallet and auto-adjusts from your next delivery payout (listings pause at 2 unpaid RTOs until cleared).`,
 };
 
 export const EMPTY_STRUCTURED_ADDRESS: StructuredAddress = {

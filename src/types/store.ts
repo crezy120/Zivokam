@@ -36,6 +36,18 @@ export interface ProductColorVariant {
 
 export type ProductVariantsMap = Record<string, ProductColorVariant[]>;
 
+export type ProductApprovalStatus = 'approved' | 'pending' | 'rejected';
+
+export interface ProductSellerMeta {
+  sellerId: string;
+  sellerShopName: string;
+  weightGrams?: number;
+  approvalStatus: ProductApprovalStatus;
+  rejectionReason?: string;
+}
+
+export type ProductSellerMetaMap = Record<string, ProductSellerMeta>;
+
 export interface Product {
   id: string;
   title: string;
@@ -54,6 +66,11 @@ export interface Product {
   return_policy: string;
   reviews: ProductReview[];
   created_at?: string;
+  sellerId?: string;
+  sellerShopName?: string;
+  weightGrams?: number;
+  approvalStatus?: ProductApprovalStatus;
+  rejectionReason?: string;
 }
 
 export interface CartItem {
@@ -65,6 +82,150 @@ export interface CartItem {
   selectedSize?: string;
   selectedColor?: string;
   selectedColorHex?: string;
+  sellerId?: string;
+  sellerShopName?: string;
+  weightGrams?: number;
+}
+
+export type SellerAccountStatus =
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'blocked_rto'
+  | 'blocked_admin';
+
+export interface MarketplaceConfig {
+  enabled: boolean;
+  defaultCommissionPct: number;
+  minCommissionRs: number;
+  defaultShippingDeduction: number;
+  defaultRtoCharge: number;
+  maxUnpaidRtos: number;
+  returnWindowDays: number;
+  requireProductApproval: boolean;
+  sellerRulesText: string;
+}
+
+export interface SellerAccount {
+  id: string;
+  shopName: string;
+  ownerName: string;
+  phone: string;
+  passcode: string;
+  email?: string;
+  panNumber?: string;
+  panName?: string;
+  pickupAddress: string;
+  pickupRoomBuilding?: string;
+  pickupStreetLocality?: string;
+  pickupDistrict?: string;
+  pickupCity: string;
+  pickupState: string;
+  pickupPincode: string;
+  upiId: string;
+  bankDetails?: string;
+  gstOrPan?: string;
+  categoryFocus: string;
+  customCategoryNote?: string;
+  status: SellerAccountStatus;
+  customCommissionPct?: number | null;
+  unpaidRtoCount: number;
+  rtoUnblockRequested?: boolean;
+  rtoUnblockUtr?: string;
+  rtoUnblockNote?: string;
+  rtoUnblockRequestedAt?: string;
+  rulesAccepted: boolean;
+  rulesAcceptedAt: string;
+  rejectedReason?: string;
+  reapplyNote?: string;
+  reapplyDocUrl?: string;
+  panCardDocUrl?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface TicketChatMessage {
+  id: string;
+  sender: 'seller' | 'customer' | 'admin';
+  senderName: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface SellerHelpTicket {
+  id: string;
+  sellerId: string;
+  sellerShopName: string;
+  sellerPhone: string;
+  orderId?: string;
+  topic: string;
+  message: string;
+  messages?: TicketChatMessage[];
+  status: 'Open' | 'Replied' | 'Resolved';
+  adminReply?: string;
+  repliedAt?: string;
+  resolvedAt?: string;
+  createdAt: string;
+}
+
+export interface SellerSession {
+  sellerId: string;
+  phone: string;
+}
+
+export interface SellerCategoryRequest {
+  id: string;
+  sellerId: string;
+  sellerShopName: string;
+  categoryName: string;
+  subcategoryName?: string;
+  suggestedEmoji?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminNote?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SellerOrderFulfillment {
+  key: string; // `${orderId}__${sellerId}`
+  orderId: string;
+  sellerId: string;
+  sellerShopName: string;
+  sellerAccepted?: boolean;
+  sellerAcceptedAt?: string;
+  packedReady: boolean;
+  packedAt?: string;
+  courierName?: string;
+  trackingId?: string;
+  trackingUrl?: string;
+  rtoMarked: boolean;
+  rtoCharge: number;
+  rtoReason?: string;
+  rtoMarkedAt?: string;
+  rtoCleared?: boolean;
+  settled: boolean;
+  settledAmount?: number;
+  settledUtr?: string;
+  settledAt?: string;
+}
+
+export type SellerOrderFulfillmentMap = Record<string, SellerOrderFulfillment>;
+
+export type SellerLedgerEntryType =
+  | 'rto_penalty'
+  | 'rto_recovered'
+  | 'rto_paid_unblock'
+  | 'order_settled'
+  | 'manual_adjustment';
+
+export interface SellerLedgerEntry {
+  id: string;
+  sellerId: string;
+  type: SellerLedgerEntryType;
+  amount: number; // Negative = deduction/penalty, Positive = settlement/payment
+  orderId?: string;
+  note: string;
+  createdAt: string;
 }
 
 export interface CustomerUser {
@@ -168,9 +329,11 @@ export interface SupportTicket {
   customerPhone: string;
   topic: string;
   message: string;
-  status: 'Open' | 'Replied';
+  messages?: TicketChatMessage[];
+  status: 'Open' | 'Replied' | 'Resolved';
   adminReply?: string;
   repliedAt?: string;
+  resolvedAt?: string;
   createdAt: string;
 }
 
@@ -207,6 +370,8 @@ export interface StoreSettings {
   upiId: string;
   upiName: string;
   codMinAmount: number;
+  codExtraFee?: number;
+  codUnlockAll?: boolean;
   shippingCharge: number;
   freeDeliveryAbove: number;
   priceZoneUnder1: number;
@@ -221,6 +386,7 @@ export interface StoreSettings {
   termsPolicy?: string;
   phone: string;
   whatsappNumber?: string;
+  whatsappGroupUrl?: string;
   email: string;
   address: string;
   copyright: string;

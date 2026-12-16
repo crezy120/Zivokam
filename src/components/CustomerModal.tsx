@@ -8,10 +8,13 @@ import {
   Copy,
   ExternalLink,
   Home,
+  Lock,
   LogOut,
   MapPin,
+  MessageSquare,
   Package,
   Plus,
+  Send,
   Share2,
   Star,
   Trash2,
@@ -44,6 +47,7 @@ import {
   formatDayMonthIN,
   formatStructuredAddress,
   formatWeekdayDateIN,
+  getCustomerTicketThread,
   getReturnEligibility,
   readFileAsDataUrl,
   shareWithFriend,
@@ -71,6 +75,7 @@ interface CustomerModalProps {
   onOpenInvoice: (order: OrderRecord) => void;
   onCustomerCancelOrder: (orderId: string, reason: string) => void;
   onRaiseTicket: (ticket: SupportTicket) => void;
+  onCustomerReplyTicket?: (ticketId: string, replyText: string) => void;
   onSubmitReturnProof: (req: ReturnRequest) => void;
   onRateProduct: (
     productId: string,
@@ -109,6 +114,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   onOpenInvoice,
   onCustomerCancelOrder,
   onRaiseTicket,
+  onCustomerReplyTicket,
   onSubmitReturnProof,
   onRateProduct,
   onOpenProduct,
@@ -154,6 +160,7 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   const [helpModal, setHelpModal] = useState<HelpSubModalState>({ type: 'closed' });
   const [ticketTopic, setTicketTopic] = useState('Delivery / Package Issue');
   const [ticketMessage, setTicketMessage] = useState('');
+  const [ticketReplyDrafts, setTicketReplyDrafts] = useState<Record<string, string>>({});
 
   const [retReason, setRetReason] = useState('');
   const [retNote, setRetNote] = useState('');
@@ -1115,44 +1122,156 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                               </div>
                             )}
 
-                            {/* Support Ticket Replies */}
+                            {/* Support Ticket Live Two-Way Conversation */}
                             {orderTickets.length > 0 && (
-                              <div className="space-y-1.5">
-                                {orderTickets.map((tkt, idx) => (
-                                  <div
-                                    key={`${tkt.id}-${idx}`}
-                                    className={`p-2.5 rounded-xl border text-[11px] space-y-1 ${
-                                      tkt.adminReply
-                                        ? 'bg-sky-50 border-sky-200 text-sky-950'
-                                        : 'bg-slate-50 border-slate-200 text-slate-700'
-                                    }`}
-                                  >
-                                    <div className="flex items-center justify-between">
-                                      <span className="font-bold">
-                                        {t.supportTicketLabel} {tkt.id} ({tkt.topic})
-                                      </span>
-                                      <span
-                                        className={`font-bold ${
-                                          tkt.adminReply ? 'text-emerald-700' : 'text-amber-700'
-                                        }`}
-                                      >
-                                        {tkt.adminReply ? t.adminReplied : t.openStatus}
-                                      </span>
+                              <div className="space-y-2">
+                                {orderTickets.map((tkt, idx) => {
+                                  const thread = getCustomerTicketThread(tkt);
+                                  const isResolved = tkt.status === 'Resolved';
+                                  const draft = ticketReplyDrafts[tkt.id] || '';
+
+                                  const submitCustomerReply = () => {
+                                    const clean = draft.trim();
+                                    if (!clean || !onCustomerReplyTicket) return;
+                                    onCustomerReplyTicket(tkt.id, clean);
+                                    setTicketReplyDrafts((prev) => ({ ...prev, [tkt.id]: '' }));
+                                  };
+
+                                  return (
+                                    <div
+                                      key={`${tkt.id}-${idx}`}
+                                      className={`p-3 rounded-xl border text-[11px] space-y-2.5 ${
+                                        isResolved
+                                          ? 'bg-emerald-50/40 border-emerald-200 text-slate-800'
+                                          : 'bg-sky-50/50 border-sky-200 text-slate-800'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-bold text-slate-900 inline-flex items-center gap-1.5">
+                                          <MessageSquare className="w-3.5 h-3.5 text-brand" />
+                                          <span>
+                                            {t.supportTicketLabel} {tkt.id} ({tkt.topic})
+                                          </span>
+                                        </span>
+                                        <span
+                                          className={`font-extrabold px-2 py-0.5 rounded-md text-[10px] ${
+                                            isResolved
+                                              ? 'bg-emerald-100 text-emerald-800'
+                                              : tkt.status === 'Replied'
+                                              ? 'bg-sky-100 text-sky-800'
+                                              : 'bg-amber-100 text-amber-800'
+                                          }`}
+                                        >
+                                          {isResolved
+                                            ? lang === 'hi'
+                                              ? 'सुलझाया गया · चैट बंद'
+                                              : 'Resolved · Closed'
+                                            : tkt.status === 'Replied'
+                                            ? t.adminReplied
+                                            : `${t.openStatus} Conversation`}
+                                        </span>
+                                      </div>
+
+                                      {/* Live Chat Bubbles */}
+                                      <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                                        {thread.map((msg) => {
+                                          const isCustomer = msg.sender === 'customer';
+                                          return (
+                                            <div
+                                              key={msg.id}
+                                              className={`flex ${
+                                                isCustomer ? 'justify-end' : 'justify-start'
+                                              }`}
+                                            >
+                                              <div
+                                                className={`max-w-[85%] rounded-xl px-2.5 py-2 border ${
+                                                  isCustomer
+                                                    ? 'bg-slate-900 text-white border-slate-900'
+                                                    : 'bg-white text-slate-900 border-emerald-200'
+                                                }`}
+                                              >
+                                                <div className="flex items-center justify-between gap-2 mb-0.5">
+                                                  <span
+                                                    className={`text-[10px] font-bold ${
+                                                      isCustomer
+                                                        ? 'text-amber-300'
+                                                        : 'text-emerald-700'
+                                                    }`}
+                                                  >
+                                                    {isCustomer
+                                                      ? lang === 'hi'
+                                                        ? 'आप'
+                                                        : 'You'
+                                                      : msg.senderName || 'ZIVOKAM Support'}
+                                                  </span>
+                                                  <span
+                                                    className={`text-[9px] tabular-nums ${
+                                                      isCustomer
+                                                        ? 'text-slate-300'
+                                                        : 'text-slate-400'
+                                                    }`}
+                                                  >
+                                                    {formatDateTimeIN(msg.createdAt)}
+                                                  </span>
+                                                </div>
+                                                <p className="whitespace-pre-wrap leading-relaxed">
+                                                  {msg.text}
+                                                </p>
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+
+                                      {isResolved ? (
+                                        <div className="p-2 rounded-lg bg-emerald-100/80 border border-emerald-200 text-emerald-950 font-semibold flex items-center gap-1.5">
+                                          <Lock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                                          <span>
+                                            {lang === 'hi'
+                                              ? 'एडमिन ने इस टिकट को Resolved चिह्नित कर दिया है। नई मदद के लिए नया टिकट बनाएं।'
+                                              : 'Marked Resolved by Admin · Conversation Closed. Raise a new ticket if you need further help.'}
+                                          </span>
+                                        </div>
+                                      ) : (
+                                        onCustomerReplyTicket && (
+                                          <div className="flex items-center gap-1.5 pt-1">
+                                            <input
+                                              type="text"
+                                              value={draft}
+                                              onChange={(e) =>
+                                                setTicketReplyDrafts((prev) => ({
+                                                  ...prev,
+                                                  [tkt.id]: e.target.value,
+                                                }))
+                                              }
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.preventDefault();
+                                                  submitCustomerReply();
+                                                }
+                                              }}
+                                              placeholder={
+                                                lang === 'hi'
+                                                  ? 'सपोर्ट टीम को जवाब लिखें...'
+                                                  : 'Reply in this conversation...'
+                                              }
+                                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-[11px] text-slate-900 outline-none focus:border-brand"
+                                            />
+                                            <button
+                                              type="button"
+                                              onClick={submitCustomerReply}
+                                              disabled={!draft.trim()}
+                                              className="px-3 py-1.5 rounded-lg bg-brand disabled:opacity-50 text-white font-bold text-[11px] inline-flex items-center gap-1 shrink-0"
+                                            >
+                                              <Send className="w-3 h-3" />
+                                              <span>{lang === 'hi' ? 'भेजें' : 'Send'}</span>
+                                            </button>
+                                          </div>
+                                        )
+                                      )}
                                     </div>
-                                    <p className="text-slate-600">
-                                      <strong>{t.yourQuery}</strong> {tkt.message}
-                                    </p>
-                                    {tkt.adminReply ? (
-                                      <p className="font-semibold text-emerald-900 bg-white border border-emerald-200 rounded-lg p-2">
-                                        <strong>{t.adminReply}</strong> {tkt.adminReply}
-                                      </p>
-                                    ) : (
-                                      <p className="text-[10px] text-slate-500">
-                                        {t.waitingAdminReply}
-                                      </p>
-                                    )}
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
 
@@ -1162,6 +1281,35 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                                 <p className="font-bold text-rose-900">
                                   {t.reasonToCancel(ord.id)}
                                 </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(lang === 'hi'
+                                    ? [
+                                        'गलती से ऑर्डर हो गया',
+                                        'पता / मोबाइल बदलना है',
+                                        'कहीं और सस्ता मिल गया',
+                                        'डिलीवरी में समय ज़्यादा लग रहा है',
+                                      ]
+                                    : [
+                                        'Ordered by mistake',
+                                        'Need to change delivery address',
+                                        'Found better price / changed mind',
+                                        'Delivery taking too long',
+                                      ]
+                                  ).map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setCancelReason(preset)}
+                                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold transition ${
+                                        cancelReason === preset
+                                          ? 'bg-rose-600 text-white border-rose-600'
+                                          : 'bg-white text-rose-800 border-rose-200 hover:bg-rose-100'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
                                 <input
                                   type="text"
                                   value={cancelReason}

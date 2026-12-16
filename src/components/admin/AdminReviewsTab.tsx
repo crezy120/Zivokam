@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Plus,
   Search,
   Star,
@@ -11,7 +12,11 @@ import {
   X,
 } from 'lucide-react';
 import { Product } from '../../types/store';
-import { compressReviewPhotoToDataUrl, formatDateTimeIN } from '../../utils/vault';
+import {
+  compressReviewPhotoToDataUrl,
+  downloadCsvFile,
+  formatDateTimeIN,
+} from '../../utils/vault';
 import { SafeImage } from '../SafeImage';
 
 interface AdminReviewsTabProps {
@@ -175,17 +180,59 @@ export const AdminReviewsTab: React.FC<AdminReviewsTabProps> = ({
               View delivered order photo reviews, inspect uploaded product photos, or remove unwanted reviews.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setNewProdId((prev) => prev || products[0]?.id || '');
-              setShowAddForm((v) => !v);
-            }}
-            className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-bold inline-flex items-center gap-1.5"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{showAddForm ? 'Close Form' : 'Add Photo Review'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!filteredReviews.length) {
+                  onToast('No reviews to export', 'error');
+                  return;
+                }
+                const headers = [
+                  'Product ID',
+                  'Product Title',
+                  'Reviewer Name',
+                  'Rating',
+                  'Verified Purchase',
+                  'Order ID',
+                  'Photos Count',
+                  'Comment',
+                  'Created At',
+                ];
+                const rows = filteredReviews.map((r) => [
+                  r.productId,
+                  r.productTitle,
+                  r.user,
+                  r.rating,
+                  r.verifiedPurchase || r.orderId ? 'Yes' : 'No',
+                  r.orderId || '',
+                  r.cleanPhotos.length,
+                  r.comment,
+                  r.createdAt ? formatDateTimeIN(r.createdAt) : '',
+                ]);
+                downloadCsvFile(
+                  `ZIVOKAM_Reviews_${new Date().toISOString().slice(0, 10)}.csv`,
+                  [headers, ...rows]
+                );
+                onToast(`Downloaded ${filteredReviews.length} reviews CSV`, 'success');
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Download className="w-4 h-4" />
+              <span>Download CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewProdId((prev) => prev || products[0]?.id || '');
+                setShowAddForm((v) => !v);
+              }}
+              className="px-4 py-2 rounded-xl bg-brand text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              <span>{showAddForm ? 'Close Form' : 'Add Photo Review'}</span>
+            </button>
+          </div>
         </div>
 
         {/* Optional Add Customer Review Form */}

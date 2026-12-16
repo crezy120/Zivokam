@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Link2,
   MessageCircle,
   Palette,
@@ -20,6 +21,7 @@ import {
   compressProductPhotoToDataUrl,
   copyTextToClipboard,
   decodeProductSpec,
+  downloadCsvFile,
   encodeProductSpec,
   formatDateIN,
   normalizeColorVariants,
@@ -1652,13 +1654,61 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
               </button>
             </div>
           </div>
-          <input
-            type="text"
-            value={prodFilter}
-            onChange={(e) => setProdFilter(e.target.value)}
-            placeholder="Filter products..."
-            className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl outline-none focus:border-brand"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={prodFilter}
+              onChange={(e) => setProdFilter(e.target.value)}
+              placeholder="Filter products..."
+              className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl outline-none focus:border-brand"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!filteredProducts.length) {
+                  onToast('No products to export', 'error');
+                  return;
+                }
+                const headers = [
+                  'Product ID',
+                  'Title',
+                  'Main Category',
+                  'Sub Category',
+                  'Seller Name',
+                  'Seller ID',
+                  'Approval Status',
+                  'MRP (INR)',
+                  'Selling Price (INR)',
+                  'Stock',
+                  'Weight (g)',
+                  'Sizes',
+                ];
+                const rows = filteredProducts.map((p) => [
+                  p.id,
+                  p.title,
+                  p.main_category,
+                  p.sub_category || '',
+                  p.sellerShopName || 'ZIVOKAM Official',
+                  p.sellerId || 'ZIVOKAM',
+                  p.approvalStatus || 'approved',
+                  p.mrp,
+                  p.price,
+                  p.stock,
+                  p.weightGrams || '',
+                  (p.sizes || []).join(', '),
+                ]);
+                downloadCsvFile(
+                  `ZIVOKAM_Catalog_${new Date().toISOString().slice(0, 10)}.csv`,
+                  [headers, ...rows]
+                );
+                onToast(`Downloaded ${filteredProducts.length} products CSV`, 'success');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download CSV</span>
+            </button>
+          </div>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {filteredProducts.map((p, idx) => {

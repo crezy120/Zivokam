@@ -1,13 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Printer, Trash2, Truck } from 'lucide-react';
+import { AlertTriangle, Download, PackageCheck, Printer, Store, Trash2, Truck } from 'lucide-react';
 import {
   CancelCutoffStage,
   LifecycleConfig,
+  MarketplaceConfig,
   OrderRecord,
   OrderStatus,
   Product,
+  SellerAccount,
+  SellerOrderFulfillmentMap,
 } from '../../types/store';
-import { downloadCsvFile, formatDateTimeIN } from '../../utils/vault';
+import {
+  downloadCsvFile,
+  formatDateTimeIN,
+  getFulfillmentKey,
+  getOrderSellers,
+} from '../../utils/vault';
 import { SafeImage } from '../SafeImage';
 
 const COURIER_PRESETS = [
@@ -47,6 +55,47 @@ const OrderDispatchControls: React.FC<{
     setTrackingId(order.tracking_id || '');
     setTrackingUrl(order.tracking_url || '');
   }, [order.status, order.courier_name, order.tracking_id, order.tracking_url, dirty]);
+
+  if (order.status === 'Cancelled') {
+    return (
+      <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+        <div className="space-y-0.5">
+          <p className="font-extrabold text-rose-800 inline-flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+            <span>
+              Order Cancelled ({order.cancelled_by || 'Customer / Admin'})
+              {order.cancelled_at ? ` · ${formatDateTimeIN(order.cancelled_at)}` : ''}
+            </span>
+          </p>
+          <p className="text-[11px] font-semibold text-rose-700">
+            Reason: {order.cancel_reason || 'Cancelled'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] font-bold text-rose-700 uppercase">Change Status:</span>
+          <select
+            value={order.status}
+            onChange={(e) => onChangeOrderStatus(order.id, e.target.value as OrderStatus)}
+            className="px-2.5 py-1.5 rounded-lg border border-rose-300 font-bold bg-white text-slate-800 text-[11px] outline-none"
+          >
+            {[
+              'Pending',
+              'Confirmed',
+              'Shipped',
+              'Delivered',
+              'Cancelled',
+              'Return Requested',
+              'Return Approved',
+            ].map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
@@ -178,6 +227,9 @@ const OrderDispatchControls: React.FC<{
 interface AdminOrdersTabProps {
   orders: OrderRecord[];
   products: Product[];
+  sellers?: SellerAccount[];
+  fulfillments?: SellerOrderFulfillmentMap;
+  marketplaceConfig?: MarketplaceConfig;
   lifecycleConfig: LifecycleConfig;
   pendingReturnsCount: number;
   onSaveLifecycleConfig: (cfg: LifecycleConfig) => void;
@@ -191,6 +243,12 @@ interface AdminOrdersTabProps {
       tracking_url: string;
     }
   ) => void;
+  onMarkSellerOrderRto?: (
+    orderId: string,
+    sellerId: string,
+    rtoCharge: number,
+    reason: string
+  ) => void;
   onDeleteOrder: (orderId: string) => void;
   onOpenInvoice: (order: OrderRecord) => void;
   onJumpToReturns: () => void;
@@ -200,11 +258,15 @@ interface AdminOrdersTabProps {
 export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   orders,
   products,
+  sellers = [],
+  fulfillments = {},
+  marketplaceConfig,
   lifecycleConfig,
   pendingReturnsCount,
   onSaveLifecycleConfig,
   onChangeOrderStatus,
   onSaveOrderTracking,
+  onMarkSellerOrderRto,
   onDeleteOrder,
   onOpenInvoice,
   onJumpToReturns,
@@ -213,6 +275,7 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | OrderStatus>('ALL');
+  const [rtoChargeInputMap, setRtoChargeInputMap] = useState<Record<string, string>>({});
 
   const [cancelCutoff, setCancelCutoff] = useState<CancelCutoffStage>(
     lifecycleConfig.allowCancelUpToStage === 'Pending'
@@ -265,35 +328,42 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       'Courier App',
       'Tracking ID',
       'Tracking Link',
+      'Seller(s)',
+      'Cancelled By',
       'Cancel Reason',
       'Return Reason',
     ];
 
-    const rows = filteredOrders.map((o) => [
-      o.id,
-      formatDateTimeIN(o.created_at),
-      o.customer_name,
-      o.customer_phone,
-      o.delivery_address || '',
-      o.items
-        .map((i) => {
-          const variantStr = [i.selectedColor, i.selectedSize].filter(Boolean).join(' / ');
-          return `${i.title}${variantStr ? ` [${variantStr}]` : ''} x${i.qty}`;
-        })
-        .join(' | '),
-      o.subtotal,
-      o.shipping,
-      o.discount,
-      o.total,
-      o.payment_mode,
-      o.utr_ref,
-      o.status,
-      o.courier_name || '',
-      o.tracking_id || '',
-      o.tracking_url || '',
-      o.cancel_reason || '',
-      o.return_reason || '',
-    ]);
+    const rows = filteredOrders.map((o) => {
+      const orderSellers = getOrderSellers(o, products, sellers);
+      return [
+        o.id,
+        formatDateTimeIN(o.created_at),
+        o.customer_name,
+        o.customer_phone,
+        o.delivery_address || '',
+        o.items
+          .map((i) => {
+            const variantStr = [i.selectedColor, i.selectedSize].filter(Boolean).join(' / ');
+            return `${i.title}${variantStr ? ` [${variantStr}]` : ''} x${i.qty}`;
+          })
+          .join(' | '),
+        o.subtotal,
+        o.shipping,
+        o.discount,
+        o.total,
+        o.payment_mode,
+        o.utr_ref,
+        o.status,
+        o.courier_name || '',
+        o.tracking_id || '',
+        o.tracking_url || '',
+        orderSellers.map((s) => s.sellerShopName).join(' | ') || 'ZIVOKAM Direct',
+        o.cancelled_by || '',
+        o.cancel_reason || '',
+        o.return_reason || '',
+      ];
+    });
 
     downloadCsvFile(`ZIVOKAM_Orders_${new Date().toISOString().slice(0, 10)}.csv`, [
       headers,
@@ -568,12 +638,132 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                         <p className="text-[11px] text-slate-500 tabular-nums">
                           Qty: <strong className="text-slate-700">{item.qty}</strong> · ₹{item.price}{' '}
                           each
+                          {(item.sellerShopName || matchedProd?.sellerShopName) && (
+                            <span className="ml-1.5 text-brand font-bold">
+                              · Seller: {item.sellerShopName || matchedProd?.sellerShopName}
+                            </span>
+                          )}
                         </p>
                       </div>
                     </div>
                   );
                 })}
               </div>
+
+              {/* Seller Pickup Info & RTO Recovery Controls (For Shiprocket Booking) */}
+              {(() => {
+                const orderSellers = getOrderSellers(o, products, sellers);
+                if (!orderSellers.length) return null;
+                return (
+                  <div className="space-y-2">
+                    {orderSellers.map((grp) => {
+                      const fKey = getFulfillmentKey(o.id, grp.sellerId);
+                      const ful = fulfillments[fKey];
+                      const defaultRto = marketplaceConfig?.defaultRtoCharge ?? 85;
+                      const chargeVal = rtoChargeInputMap[fKey] ?? String(defaultRto);
+                      const isOrderCancelled = o.status === 'Cancelled';
+                      return (
+                        <div
+                          key={fKey}
+                          className={`p-3 rounded-xl border space-y-2 ${
+                            isOrderCancelled || ful?.rtoMarked
+                              ? 'bg-rose-50/70 border-rose-300'
+                              : 'bg-amber-50/50 border-amber-200'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-1.5 font-extrabold text-slate-900">
+                              <Store className="w-3.5 h-3.5 text-brand" />
+                              <span>Pickup From: {grp.sellerShopName}</span>
+                              {grp.seller?.phone && (
+                                <span className="text-slate-600 font-semibold tabular-nums">
+                                  · +91 {grp.seller.phone}
+                                </span>
+                              )}
+                              <span className="text-slate-500 font-semibold tabular-nums">
+                                · Est. Weight: {grp.totalWeightGrams}g
+                              </span>
+                            </div>
+
+                            {isOrderCancelled ? (
+                              <span className="font-extrabold text-rose-700 inline-flex items-center gap-1">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>
+                                  Order Cancelled ({o.cancelled_by || 'Admin / Customer'})
+                                </span>
+                              </span>
+                            ) : ful?.rtoMarked ? (
+                              <span className="font-extrabold text-rose-700 inline-flex items-center gap-1">
+                                <AlertTriangle className="w-3.5 h-3.5" />
+                                <span>
+                                  RTO Applied (-₹{ful.rtoCharge}
+                                  {ful.rtoCleared ? ' · Recovered/Paid' : ' · Due'})
+                                </span>
+                              </span>
+                            ) : ful?.packedReady ? (
+                              <span className="font-extrabold text-emerald-700 inline-flex items-center gap-1">
+                                <PackageCheck className="w-3.5 h-3.5" />
+                                <span>Seller Packed &amp; Ready for Shiprocket Pickup</span>
+                              </span>
+                            ) : ful?.sellerAccepted ? (
+                              <span className="font-bold text-sky-700 inline-flex items-center gap-1">
+                                <PackageCheck className="w-3.5 h-3.5" />
+                                <span>Accepted by Seller · Packing in progress</span>
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-amber-800">
+                                New Order · Waiting for seller to Accept
+                              </span>
+                            )}
+                          </div>
+
+                          {grp.seller && (
+                            <p className="text-[11px] text-slate-700">
+                              <strong>Pickup Address:</strong> {grp.seller.pickupAddress},{' '}
+                              {grp.seller.pickupCity}, {grp.seller.pickupState} -{' '}
+                              <strong className="font-mono">{grp.seller.pickupPincode}</strong>
+                            </p>
+                          )}
+
+                          {!isOrderCancelled && !ful?.rtoMarked && !ful?.settled && onMarkSellerOrderRto && (
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              <span className="text-[11px] font-semibold text-slate-600">
+                                Courier returned parcel? Charge RTO ₹
+                              </span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={chargeVal}
+                                onChange={(e) =>
+                                  setRtoChargeInputMap((prev) => ({
+                                    ...prev,
+                                    [fKey]: e.target.value,
+                                  }))
+                                }
+                                className="w-20 px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold tabular-nums text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onMarkSellerOrderRto(
+                                    o.id,
+                                    grp.sellerId,
+                                    Math.max(0, Number(chargeVal) || defaultRto),
+                                    `Customer RTO on ${o.payment_mode} Order ${o.id}`
+                                  )
+                                }
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] whitespace-nowrap"
+                              >
+                                Mark RTO (-₹{Math.max(0, Number(chargeVal) || defaultRto)} Seller Wallet)
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               <OrderDispatchControls
                 order={o}

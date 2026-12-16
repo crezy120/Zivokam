@@ -33,13 +33,21 @@ import {
   CustomerAddressBook,
   CustomerUser,
   LifecycleConfig,
+  MarketplaceConfig,
   OrderRecord,
   OrderStatus,
   OrderTrackingMap,
   Product,
+  ProductSellerMetaMap,
   ProductVariantsMap,
   ReturnRequest,
   SavedCustomerAddress,
+  SellerAccount,
+  SellerCategoryRequest,
+  SellerHelpTicket,
+  SellerLedgerEntry,
+  SellerOrderFulfillmentMap,
+  SellerSession,
   StockNotifyEntry,
   StockNotifyMap,
   StoreSettings,
@@ -50,6 +58,7 @@ import {
 } from './types/store';
 import {
   DEFAULT_LIFECYCLE_CONFIG,
+  DEFAULT_MARKETPLACE_CONFIG,
   EMPTY_STRUCTURED_ADDRESS,
   INITIAL_CATEGORIES,
   INITIAL_COUPONS,
@@ -60,8 +69,13 @@ import {
   buildProductShareUrl,
   compressImageToBlob,
   compressProductPhotoToDataUrl,
+  computeSellerWalletSummary,
   deleteReturnProofFromVault,
   getCartItemKey,
+  getCustomerTicketThread,
+  getFulfillmentKey,
+  getOrderSellers,
+  getSellerTicketThread,
   isSameStructuredAddress,
   loadAllReturnProofsFromVault,
   loadJson,
@@ -90,6 +104,7 @@ import { PolicyModal, PolicyTabKey } from './components/PolicyModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerModal } from './components/CustomerModal';
 import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
+import { SellerPortalModal } from './components/SellerPortalModal';
 import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
 import { initMetaPixel, trackMetaEvent } from './utils/metaPixel';
 import { RichHighlightText } from './utils/richText';
@@ -202,21 +217,47 @@ function normalizeProductRow(raw: unknown): Product {
   };
 }
 
-function toDbProduct(prod: Product): Omit<Product, 'color_variants'> {
-  const { color_variants: _omitVariants, ...rest } = prod;
+function toDbProduct(
+  prod: Product
+): Omit<
+  Product,
+  'color_variants' | 'sellerId' | 'sellerShopName' | 'weightGrams' | 'approvalStatus' | 'rejectionReason'
+> {
+  const {
+    color_variants: _omitVariants,
+    sellerId: _s1,
+    sellerShopName: _s2,
+    weightGrams: _s3,
+    approvalStatus: _s4,
+    rejectionReason: _s5,
+    ...rest
+  } = prod;
   return rest;
 }
 
-function mergeVariantsIntoProducts(
+function mergeMetadataIntoProducts(
   prodList: Product[],
-  variantsMap: ProductVariantsMap
+  variantsMap: ProductVariantsMap,
+  sellerMetaMap: ProductSellerMetaMap
 ): Product[] {
   return prodList.map((p) => {
-    const mapped = variantsMap[p.id];
-    if (Array.isArray(mapped) && mapped.length > 0) {
-      return { ...p, color_variants: mapped };
-    }
-    return p;
+    const mappedVariants = variantsMap[p.id];
+    const mappedSeller = sellerMetaMap[p.id];
+    return {
+      ...p,
+      ...(Array.isArray(mappedVariants) && mappedVariants.length > 0
+        ? { color_variants: mappedVariants }
+        : {}),
+      ...(mappedSeller
+        ? {
+            sellerId: mappedSeller.sellerId,
+            sellerShopName: mappedSeller.sellerShopName,
+            weightGrams: mappedSeller.weightGrams,
+            approvalStatus: mappedSeller.approvalStatus,
+            rejectionReason: mappedSeller.rejectionReason,
+          }
+        : {}),
+    };
   });
 }
 
@@ -250,10 +291,14 @@ export default function App() {
   const [productVariantsMap, setProductVariantsMap] = useState<ProductVariantsMap>(() =>
     loadJson(STORAGE_KEYS.PRODUCT_VARIANTS, {})
   );
+  const [productSellerMetaMap, setProductSellerMetaMap] = useState<ProductSellerMetaMap>(() =>
+    loadJson(STORAGE_KEYS.PRODUCT_SELLER_META, {})
+  );
   const [products, setProducts] = useState<Product[]>(() => {
     const cachedProds = loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS);
     const cachedVariants = loadJson<ProductVariantsMap>(STORAGE_KEYS.PRODUCT_VARIANTS, {});
-    return mergeVariantsIntoProducts(cachedProds, cachedVariants);
+    const cachedSellerMeta = loadJson<ProductSellerMetaMap>(STORAGE_KEYS.PRODUCT_SELLER_META, {});
+    return mergeMetadataIntoProducts(cachedProds, cachedVariants, cachedSellerMeta);
   });
   const [orders, setOrders] = useState<OrderRecord[]>(() => loadJson(STORAGE_KEYS.ORDERS, []));
   const [coupons, setCoupons] = useState<CouponCode[]>(() =>
@@ -270,6 +315,28 @@ export default function App() {
     ...DEFAULT_LIFECYCLE_CONFIG,
     ...loadJson(STORAGE_KEYS.LIFECYCLE_CONFIG, DEFAULT_LIFECYCLE_CONFIG),
   }));
+  const [marketplaceConfig, setMarketplaceConfig] = useState<MarketplaceConfig>(() => ({
+    ...DEFAULT_MARKETPLACE_CONFIG,
+    ...loadJson(STORAGE_KEYS.MARKETPLACE_CONFIG, DEFAULT_MARKETPLACE_CONFIG),
+  }));
+  const [sellers, setSellers] = useState<SellerAccount[]>(() =>
+    loadJson(STORAGE_KEYS.SELLERS, [])
+  );
+  const [sellerSession, setSellerSession] = useState<SellerSession | null>(() =>
+    loadJson(STORAGE_KEYS.SELLER_SESSION, null)
+  );
+  const [categoryRequests, setCategoryRequests] = useState<SellerCategoryRequest[]>(() =>
+    loadJson(STORAGE_KEYS.CATEGORY_REQUESTS, [])
+  );
+  const [sellerFulfillments, setSellerFulfillments] = useState<SellerOrderFulfillmentMap>(() =>
+    loadJson(STORAGE_KEYS.SELLER_FULFILLMENTS, {})
+  );
+  const [sellerLedger, setSellerLedger] = useState<SellerLedgerEntry[]>(() =>
+    loadJson(STORAGE_KEYS.SELLER_LEDGER, [])
+  );
+  const [sellerHelpTickets, setSellerHelpTickets] = useState<SellerHelpTicket[]>(() =>
+    loadJson(STORAGE_KEYS.SELLER_HELP_TICKETS, [])
+  );
   const [cart, setCart] = useState<CartItem[]>(() => loadJson(STORAGE_KEYS.CART, []));
   const [user, setUser] = useState<CustomerUser | null>(() => loadJson(STORAGE_KEYS.USER, null));
   const [structuredAddress, setStructuredAddress] = useState<StructuredAddress>(() => ({
@@ -320,6 +387,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<string>('ALL');
   const [activeSubcategory, setActiveSubcategory] = useState<string>('ALL');
+  const [activeSellerFilter, setActiveSellerFilter] = useState<string>('ALL');
   const [priceFilter, setPriceFilter] = useState<PriceFilterKey>('ALL');
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [lang, setLang] = useState<AppLang>(() => loadSavedLang());
@@ -330,6 +398,7 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [sellerPortalOpen, setSellerPortalOpen] = useState(false);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTabKey>('all');
   const [supportModalOpen, setSupportModalOpen] = useState(false);
@@ -388,6 +457,23 @@ export default function App() {
   useEffect(() => saveJson(STORAGE_KEYS.DELETED_CUSTOMERS, deletedCustomers), [deletedCustomers]);
   useEffect(() => saveJson(STORAGE_KEYS.ORDER_TRACKING, orderTrackingMap), [orderTrackingMap]);
   useEffect(() => saveJson(STORAGE_KEYS.PRODUCT_VARIANTS, productVariantsMap), [productVariantsMap]);
+  useEffect(
+    () => saveJson(STORAGE_KEYS.PRODUCT_SELLER_META, productSellerMetaMap),
+    [productSellerMetaMap]
+  );
+  useEffect(() => saveJson(STORAGE_KEYS.MARKETPLACE_CONFIG, marketplaceConfig), [marketplaceConfig]);
+  useEffect(() => saveJson(STORAGE_KEYS.SELLERS, sellers), [sellers]);
+  useEffect(() => saveJson(STORAGE_KEYS.SELLER_SESSION, sellerSession), [sellerSession]);
+  useEffect(() => saveJson(STORAGE_KEYS.CATEGORY_REQUESTS, categoryRequests), [categoryRequests]);
+  useEffect(
+    () => saveJson(STORAGE_KEYS.SELLER_FULFILLMENTS, sellerFulfillments),
+    [sellerFulfillments]
+  );
+  useEffect(() => saveJson(STORAGE_KEYS.SELLER_LEDGER, sellerLedger), [sellerLedger]);
+  useEffect(
+    () => saveJson(STORAGE_KEYS.SELLER_HELP_TICKETS, sellerHelpTickets),
+    [sellerHelpTickets]
+  );
   useEffect(() => saveJson(STORAGE_KEYS.SAVED_ADDRESSES, customerAddresses), [customerAddresses]);
   useEffect(
     () => saveJson(STORAGE_KEYS.STOCK_NOTIFY_REQUESTS, stockNotifyRequests),
@@ -449,8 +535,12 @@ export default function App() {
 
   const handledDeepLinkRef = useRef(false);
   useEffect(() => {
-    if (handledDeepLinkRef.current || !products.length) return;
     const params = new URLSearchParams(window.location.search);
+    const sharedSellerId = params.get('seller');
+    if (sharedSellerId) {
+      setActiveSellerFilter(sharedSellerId);
+    }
+    if (handledDeepLinkRef.current || !products.length) return;
     const sharedProdId = params.get('product');
     if (!sharedProdId) {
       handledDeepLinkRef.current = true;
@@ -579,6 +669,25 @@ export default function App() {
       videoDataUrl: '',
     }));
 
+  const marketplaceSnapshotRef = useRef({
+    marketplaceConfig,
+    sellers,
+    productSellerMetaMap,
+    categoryRequests,
+    sellerFulfillments,
+    sellerLedger,
+    sellerHelpTickets,
+  });
+  marketplaceSnapshotRef.current = {
+    marketplaceConfig,
+    sellers,
+    productSellerMetaMap,
+    categoryRequests,
+    sellerFulfillments,
+    sellerLedger,
+    sellerHelpTickets,
+  };
+
   const pullFromCloudWithClient = useCallback(
     async (client: SupabaseClient, silent = false) => {
       const pullEpoch = cloudPullEpochRef.current;
@@ -604,6 +713,7 @@ export default function App() {
 
         let latestTrackingMap: OrderTrackingMap = {};
         let latestVariantsMap: ProductVariantsMap = {};
+        let latestSellerMetaMap: ProductSellerMetaMap = marketplaceSnapshotRef.current.productSellerMetaMap;
         if (stateRow?.payload) {
           const p = stateRow.payload as {
             categories?: Category[];
@@ -617,6 +727,13 @@ export default function App() {
             customerAddresses?: CustomerAddressBook;
             stockNotifyRequests?: StockNotifyMap;
             productVariantsMap?: ProductVariantsMap;
+            marketplaceConfig?: MarketplaceConfig;
+            sellers?: SellerAccount[];
+            productSellerMetaMap?: ProductSellerMetaMap;
+            categoryRequests?: SellerCategoryRequest[];
+            sellerFulfillments?: SellerOrderFulfillmentMap;
+            sellerLedger?: SellerLedgerEntry[];
+            sellerHelpTickets?: SellerHelpTicket[];
           };
           if (p.categories?.length) {
             const uniqueCats = Array.from(
@@ -675,6 +792,32 @@ export default function App() {
             latestVariantsMap = sanitized;
             setProductVariantsMap(sanitized);
           }
+          if (p.marketplaceConfig && typeof p.marketplaceConfig === 'object') {
+            setMarketplaceConfig((prev) => ({
+              ...DEFAULT_MARKETPLACE_CONFIG,
+              ...prev,
+              ...p.marketplaceConfig,
+            }));
+          }
+          if (Array.isArray(p.sellers)) {
+            setSellers(p.sellers);
+          }
+          if (p.productSellerMetaMap && typeof p.productSellerMetaMap === 'object') {
+            latestSellerMetaMap = p.productSellerMetaMap;
+            setProductSellerMetaMap(p.productSellerMetaMap);
+          }
+          if (Array.isArray(p.categoryRequests)) {
+            setCategoryRequests(p.categoryRequests);
+          }
+          if (p.sellerFulfillments && typeof p.sellerFulfillments === 'object') {
+            setSellerFulfillments(p.sellerFulfillments);
+          }
+          if (Array.isArray(p.sellerLedger)) {
+            setSellerLedger(p.sellerLedger);
+          }
+          if (Array.isArray(p.sellerHelpTickets)) {
+            setSellerHelpTickets(p.sellerHelpTickets);
+          }
           if (p.returnRequests) {
             setReturnRequests((prev) => {
               const localMap = new Map(prev.map((r) => [String(r.id), r]));
@@ -691,9 +834,10 @@ export default function App() {
         if (Array.isArray(prodRows)) {
           if (prodRows.length > 0 || hasCloudStoreRow) {
             const nowMs = Date.now();
-            const normalizedCloud = mergeVariantsIntoProducts(
+            const normalizedCloud = mergeMetadataIntoProducts(
               prodRows.map(normalizeProductRow),
-              latestVariantsMap
+              latestVariantsMap,
+              latestSellerMetaMap
             );
             const cloudIds = new Set(normalizedCloud.map((cp) => cp.id));
 
@@ -885,10 +1029,20 @@ export default function App() {
     nextTrackingMap = orderTrackingMap,
     nextCustomerAddresses = customerAddresses,
     nextStockNotifyRequests = stockNotifyRequests,
-    nextProductVariants = productVariantsMap
+    nextProductVariants = productVariantsMap,
+    marketplaceOverrides?: {
+      marketplaceConfig?: MarketplaceConfig;
+      sellers?: SellerAccount[];
+      productSellerMetaMap?: ProductSellerMetaMap;
+      categoryRequests?: SellerCategoryRequest[];
+      sellerFulfillments?: SellerOrderFulfillmentMap;
+      sellerLedger?: SellerLedgerEntry[];
+      sellerHelpTickets?: SellerHelpTicket[];
+    }
   ) => {
     const client = sbClientRef.current;
     if (!client) return;
+    const snap = marketplaceSnapshotRef.current;
     try {
       const { error } = await client.from('zivora_store_state').upsert({
         id: 1,
@@ -904,6 +1058,14 @@ export default function App() {
           customerAddresses: nextCustomerAddresses,
           stockNotifyRequests: nextStockNotifyRequests,
           productVariantsMap: nextProductVariants,
+          marketplaceConfig: marketplaceOverrides?.marketplaceConfig ?? snap.marketplaceConfig,
+          sellers: marketplaceOverrides?.sellers ?? snap.sellers,
+          productSellerMetaMap:
+            marketplaceOverrides?.productSellerMetaMap ?? snap.productSellerMetaMap,
+          categoryRequests: marketplaceOverrides?.categoryRequests ?? snap.categoryRequests,
+          sellerFulfillments: marketplaceOverrides?.sellerFulfillments ?? snap.sellerFulfillments,
+          sellerLedger: marketplaceOverrides?.sellerLedger ?? snap.sellerLedger,
+          sellerHelpTickets: marketplaceOverrides?.sellerHelpTickets ?? snap.sellerHelpTickets,
         },
       });
       if (error) {
@@ -935,6 +1097,13 @@ export default function App() {
           customerAddresses,
           stockNotifyRequests,
           productVariantsMap,
+          marketplaceConfig,
+          sellers,
+          productSellerMetaMap,
+          categoryRequests,
+          sellerFulfillments,
+          sellerLedger,
+          sellerHelpTickets,
         },
       });
       if (stateErr) throw stateErr;
@@ -1037,6 +1206,9 @@ export default function App() {
           ...(cleanSize ? { selectedSize: cleanSize } : {}),
           ...(cleanColor ? { selectedColor: cleanColor } : {}),
           ...(cleanHex ? { selectedColorHex: cleanHex } : {}),
+          ...(prod.sellerId ? { sellerId: prod.sellerId } : {}),
+          ...(prod.sellerShopName ? { sellerShopName: prod.sellerShopName } : {}),
+          ...(prod.weightGrams ? { weightGrams: prod.weightGrams } : {}),
         },
       ];
     });
@@ -1729,6 +1901,37 @@ export default function App() {
       },
     };
 
+    const orderSellers = getOrderSellers(updated, products, sellers);
+    let nextFulfillments = sellerFulfillments;
+    if (orderSellers.length > 0) {
+      nextFulfillments = { ...sellerFulfillments };
+      orderSellers.forEach((sg) => {
+        const key = getFulfillmentKey(orderId, sg.sellerId);
+        const existing = nextFulfillments[key];
+        nextFulfillments[key] = {
+          key,
+          orderId,
+          sellerId: sg.sellerId,
+          sellerShopName: sg.sellerShopName,
+          packedReady: existing?.packedReady ?? false,
+          packedAt: existing?.packedAt,
+          courierName: updated.courier_name,
+          trackingId: updated.tracking_id,
+          trackingUrl: updated.tracking_url,
+          rtoMarked: existing?.rtoMarked ?? false,
+          rtoCharge: existing?.rtoCharge ?? 0,
+          rtoReason: existing?.rtoReason,
+          rtoMarkedAt: existing?.rtoMarkedAt,
+          rtoCleared: existing?.rtoCleared,
+          settled: existing?.settled ?? false,
+          settledAmount: existing?.settledAmount,
+          settledUtr: existing?.settledUtr,
+          settledAt: existing?.settledAt,
+        };
+      });
+      setSellerFulfillments(nextFulfillments);
+    }
+
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
     setOrderTrackingMap(nextTrackingMap);
     showToast(`Tracking details saved for ${orderId}`, 'success');
@@ -1741,7 +1944,11 @@ export default function App() {
       tickets,
       visitedCustomers,
       returnRequests,
-      nextTrackingMap
+      nextTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerFulfillments: nextFulfillments }
     );
 
     if (sbClientRef.current) {
@@ -1800,7 +2007,22 @@ export default function App() {
    * RETURNS, TICKETS & REVIEWS
    * ========================= */
   const handleRaiseTicket = (t: SupportTicket) => {
-    const nextTickets = [t, ...tickets];
+    const initializedTicket: SupportTicket = {
+      ...t,
+      messages:
+        t.messages && t.messages.length > 0
+          ? t.messages
+          : [
+              {
+                id: `${t.id}-init`,
+                sender: 'customer',
+                senderName: t.customerName || 'Customer',
+                text: t.message,
+                createdAt: t.createdAt,
+              },
+            ],
+    };
+    const nextTickets = [initializedTicket, ...tickets];
     setTickets(nextTickets);
     syncStoreStateToCloud(
       categories,
@@ -1817,17 +2039,37 @@ export default function App() {
     );
   };
 
-  const handleReplyTicket = (ticketId: string, replyText: string) => {
-    if (!replyText.trim()) {
-      showToast('Please write a reply first', 'error');
+  const handleCustomerReplyTicket = (ticketId: string, replyText: string) => {
+    const clean = replyText.trim();
+    if (!clean) {
+      showToast(lang === 'hi' ? 'कृपया संदेश लिखें' : 'Please type a message first', 'error');
+      return;
+    }
+    const target = tickets.find((t) => t.id === ticketId);
+    if (!target) return;
+    if (target.status === 'Resolved') {
+      showToast('This conversation has been marked Resolved by Admin.', 'info');
       return;
     }
     const now = new Date().toISOString();
-    const nextTickets = tickets.map((t) =>
-      t.id === ticketId
-        ? { ...t, status: 'Replied' as const, adminReply: replyText.trim(), repliedAt: now }
-        : t
-    );
+    const nextTickets = tickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      const prevThread = getCustomerTicketThread(t);
+      return {
+        ...t,
+        status: 'Open' as const,
+        messages: [
+          ...prevThread,
+          {
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            sender: 'customer' as const,
+            senderName: t.customerName || user?.name || 'Customer',
+            text: clean,
+            createdAt: now,
+          },
+        ],
+      };
+    });
     setTickets(nextTickets);
     syncStoreStateToCloud(
       categories,
@@ -1838,7 +2080,63 @@ export default function App() {
       visitedCustomers,
       returnRequests
     );
-    showToast('Reply sent to customer My Orders view', 'success');
+    showToast(lang === 'hi' ? 'संदेश सपोर्ट टीम को भेजा गया' : 'Message sent to Support', 'success');
+  };
+
+  const handleReplyTicket = (
+    ticketId: string,
+    replyText: string,
+    nextStatus: 'Replied' | 'Resolved' | 'Open' = 'Replied'
+  ) => {
+    const clean = replyText.trim();
+    if (nextStatus === 'Replied' && !clean) {
+      showToast('Please write a reply first', 'error');
+      return;
+    }
+    const now = new Date().toISOString();
+    const nextTickets = tickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      const prevThread = getCustomerTicketThread(t);
+      const updatedThread =
+        clean && nextStatus !== 'Open'
+          ? [
+              ...prevThread,
+              {
+                id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                sender: 'admin' as const,
+                senderName: 'ZIVOKAM Support',
+                text: clean,
+                createdAt: now,
+              },
+            ]
+          : prevThread;
+      return {
+        ...t,
+        status: nextStatus,
+        adminReply: clean || t.adminReply,
+        repliedAt: clean ? now : t.repliedAt,
+        resolvedAt: nextStatus === 'Resolved' ? now : undefined,
+        messages: updatedThread,
+      };
+    });
+    setTickets(nextTickets);
+    syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      nextTickets,
+      visitedCustomers,
+      returnRequests
+    );
+    showToast(
+      nextStatus === 'Resolved'
+        ? `Ticket ${ticketId} marked Resolved — conversation closed`
+        : nextStatus === 'Open'
+        ? `Ticket ${ticketId} reopened`
+        : 'Reply sent to customer conversation',
+      'success'
+    );
   };
 
   const handleSubmitReturnProof = async (req: ReturnRequest) => {
@@ -2205,7 +2503,10 @@ export default function App() {
     pendingSavedProductsRef.current.delete(productId);
     const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
     delete nextVariantsMap[productId];
+    const nextSellerMetaMap: ProductSellerMetaMap = { ...productSellerMetaMap };
+    delete nextSellerMetaMap[productId];
     setProductVariantsMap(nextVariantsMap);
+    setProductSellerMetaMap(nextSellerMetaMap);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
     setSelectedProduct((prev) => (prev?.id === productId ? null : prev));
     showToast('Product deleted', 'info');
@@ -2228,7 +2529,8 @@ export default function App() {
           orderTrackingMap,
           customerAddresses,
           stockNotifyRequests,
-          nextVariantsMap
+          nextVariantsMap,
+          { productSellerMetaMap: nextSellerMetaMap }
         );
       } catch (err) {
         const msg = extractSupabaseError(err);
@@ -2300,11 +2602,1431 @@ export default function App() {
   };
 
   /* =========================
+   * MARKETPLACE & SELLER HANDLERS
+   * ========================= */
+  const activeSeller = useMemo(
+    () => (sellerSession ? sellers.find((s) => s.id === sellerSession.sellerId) || null : null),
+    [sellers, sellerSession]
+  );
+
+  const handleSellerLogin = (phone: string, passcode: string): boolean => {
+    const cleanPhone = phone.replace(/[^0-9]/g, '').slice(-10);
+    const matched = sellers.find(
+      (s) => s.phone.replace(/[^0-9]/g, '').slice(-10) === cleanPhone && s.passcode === passcode
+    );
+    if (!matched) {
+      showToast('Invalid Phone Number or 4-Digit PIN', 'error');
+      return false;
+    }
+    setSellerSession({ sellerId: matched.id, phone: matched.phone });
+    showToast(`Welcome back, ${matched.shopName}!`, 'success');
+    return true;
+  };
+
+  const handleSellerRegister = (payload: {
+    shopName: string;
+    ownerName: string;
+    phone: string;
+    passcode: string;
+    email?: string;
+    panNumber?: string;
+    panName?: string;
+    pickupAddress: string;
+    pickupRoomBuilding?: string;
+    pickupStreetLocality?: string;
+    pickupDistrict?: string;
+    pickupCity: string;
+    pickupState: string;
+    pickupPincode: string;
+    upiId: string;
+    bankDetails: string;
+    gstOrPan: string;
+    panCardDocUrl?: string;
+    categoryFocus: string;
+    customCategoryNote?: string;
+    rulesAccepted: boolean;
+  }): SellerAccount | null => {
+    const cleanPhone = payload.phone.replace(/[^0-9]/g, '').slice(-10);
+    if (sellers.some((s) => s.phone.replace(/[^0-9]/g, '').slice(-10) === cleanPhone)) {
+      showToast('This mobile number is already registered as a Seller. Please Login.', 'error');
+      return null;
+    }
+    const now = new Date().toISOString();
+    const newSeller: SellerAccount = {
+      id: `SELL-${Date.now().toString().slice(-6)}`,
+      shopName: payload.shopName,
+      ownerName: payload.ownerName,
+      phone: cleanPhone,
+      passcode: payload.passcode,
+      email: payload.email || '',
+      panNumber: payload.panNumber || '',
+      panName: payload.panName || payload.ownerName,
+      pickupAddress: payload.pickupAddress,
+      pickupRoomBuilding: payload.pickupRoomBuilding || '',
+      pickupStreetLocality: payload.pickupStreetLocality || '',
+      pickupDistrict: payload.pickupDistrict || '',
+      pickupCity: payload.pickupCity,
+      pickupState: payload.pickupState,
+      pickupPincode: payload.pickupPincode,
+      upiId: payload.upiId,
+      bankDetails: payload.bankDetails,
+      gstOrPan: payload.gstOrPan || payload.panNumber || '',
+      panCardDocUrl: payload.panCardDocUrl || '',
+      categoryFocus: payload.categoryFocus,
+      customCategoryNote: payload.customCategoryNote || '',
+      status: 'pending',
+      rulesAccepted: Boolean(payload.rulesAccepted),
+      rulesAcceptedAt: now,
+      unpaidRtoCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const nextSellers = [newSeller, ...sellers];
+    setSellers(nextSellers);
+    setSellerSession({ sellerId: newSeller.id, phone: cleanPhone });
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast('Seller application submitted! Pending Admin approval.', 'success');
+    return newSeller;
+  };
+
+  const handleReapplySellerApplication = (
+    sellerId: string,
+    payload: {
+      shopName: string;
+      ownerName: string;
+      email?: string;
+      panNumber?: string;
+      panName?: string;
+      pickupAddress: string;
+      pickupRoomBuilding?: string;
+      pickupStreetLocality?: string;
+      pickupDistrict?: string;
+      pickupCity: string;
+      pickupState: string;
+      pickupPincode: string;
+      upiId: string;
+      bankDetails: string;
+      gstOrPan: string;
+      panCardDocUrl?: string;
+      categoryFocus: string;
+      customCategoryNote?: string;
+      reapplyNote: string;
+      reapplyDocUrl: string;
+      rulesAccepted: boolean;
+    }
+  ): boolean => {
+    const target = sellers.find((s) => s.id === sellerId);
+    if (!target) return false;
+    const now = new Date().toISOString();
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            shopName: payload.shopName,
+            ownerName: payload.ownerName,
+            email: payload.email ?? s.email ?? '',
+            panNumber: payload.panNumber ?? s.panNumber ?? '',
+            panName: payload.panName ?? payload.ownerName ?? s.panName ?? '',
+            pickupAddress: payload.pickupAddress,
+            pickupRoomBuilding: payload.pickupRoomBuilding ?? s.pickupRoomBuilding ?? '',
+            pickupStreetLocality: payload.pickupStreetLocality ?? s.pickupStreetLocality ?? '',
+            pickupDistrict: payload.pickupDistrict ?? s.pickupDistrict ?? '',
+            pickupCity: payload.pickupCity,
+            pickupState: payload.pickupState,
+            pickupPincode: payload.pickupPincode,
+            upiId: payload.upiId,
+            bankDetails: payload.bankDetails,
+            gstOrPan: payload.gstOrPan || payload.panNumber || s.gstOrPan || '',
+            panCardDocUrl: payload.panCardDocUrl !== undefined ? payload.panCardDocUrl : s.panCardDocUrl,
+            categoryFocus: payload.categoryFocus,
+            customCategoryNote: payload.customCategoryNote ?? s.customCategoryNote ?? '',
+            reapplyNote: payload.reapplyNote,
+            reapplyDocUrl: payload.reapplyDocUrl,
+            rulesAccepted: Boolean(payload.rulesAccepted),
+            rulesAcceptedAt: now,
+            status: 'pending' as const,
+            rejectedReason: '',
+            updatedAt: now,
+          }
+        : s
+    );
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast('Application updated & re-submitted for Admin approval!', 'success');
+    return true;
+  };
+
+  const handleSellerLogout = () => {
+    setSellerSession(null);
+    showToast('Logged out of Seller Portal', 'info');
+  };
+
+  const handleSaveSellerProduct = async (
+    seller: SellerAccount,
+    draft: Omit<Product, 'id' | 'reviews'>,
+    editId?: string
+  ): Promise<boolean> => {
+    cloudPullEpochRef.current += 1;
+    const cleanVariants = normalizeColorVariants(draft.color_variants);
+    const nextApprovalStatus = marketplaceConfig.requireProductApproval ? 'pending' : 'approved';
+    const targetId = editId || `zv-sell-${Date.now()}`;
+    const existing = editId ? products.find((p) => p.id === editId) : undefined;
+
+    const savedProd: Product = {
+      ...(existing || {}),
+      ...draft,
+      id: targetId,
+      images: normalizeImageList(draft.images),
+      color_variants: cleanVariants,
+      reviews: existing?.reviews || [],
+      sellerId: seller.id,
+      sellerShopName: seller.shopName,
+      weightGrams: draft.weightGrams || 250,
+      approvalStatus: nextApprovalStatus,
+      rejectionReason: '',
+    };
+
+    const nextList = editId
+      ? products.map((p) => (p.id === targetId ? savedProd : p))
+      : [savedProd, ...products];
+
+    const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
+    if (cleanVariants.length > 0) {
+      nextVariantsMap[targetId] = cleanVariants;
+    } else {
+      delete nextVariantsMap[targetId];
+    }
+
+    const nextSellerMetaMap: ProductSellerMetaMap = {
+      ...productSellerMetaMap,
+      [targetId]: {
+        sellerId: seller.id,
+        sellerShopName: seller.shopName,
+        weightGrams: savedProd.weightGrams || 250,
+        approvalStatus: nextApprovalStatus,
+        rejectionReason: '',
+      },
+    };
+
+    pendingSavedProductsRef.current.set(targetId, {
+      product: savedProd,
+      expiresAt: Date.now() + 25_000,
+    });
+    setProductVariantsMap(nextVariantsMap);
+    setProductSellerMetaMap(nextSellerMetaMap);
+    setProducts(nextList);
+
+    if (sbClientRef.current) {
+      try {
+        const { error } = await sbClientRef.current
+          .from('zivora_products')
+          .upsert(toDbProduct(savedProd));
+        if (error) throw error;
+        await syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
+          nextVariantsMap,
+          { productSellerMetaMap: nextSellerMetaMap }
+        );
+      } catch (err) {
+        const msg = extractSupabaseError(err);
+        setCloudError(msg);
+        showToast(`Cloud sync failed: ${msg}`, 'error');
+        return false;
+      }
+    }
+
+    showToast(
+      nextApprovalStatus === 'pending'
+        ? `"${savedProd.title}" submitted for Admin approval!`
+        : `"${savedProd.title}" published live!`,
+      'success'
+    );
+    return true;
+  };
+
+  const handleDeleteSellerProduct = async (sellerId: string, productId: string) => {
+    const target = products.find((p) => p.id === productId);
+    if (!target || target.sellerId !== sellerId) return;
+    await handleDeleteProduct(productId);
+  };
+
+  const handleQuickUpdateSellerStock = async (productId: string, newStock: number) => {
+    await handleQuickRestock(productId, newStock);
+  };
+
+  const handleAcceptSellerOrder = (orderId: string, seller: SellerAccount) => {
+    const now = new Date().toISOString();
+    const key = getFulfillmentKey(orderId, seller.id);
+    const existing = sellerFulfillments[key];
+    const nextFulfillments: SellerOrderFulfillmentMap = {
+      ...sellerFulfillments,
+      [key]: {
+        key,
+        orderId,
+        sellerId: seller.id,
+        sellerShopName: seller.shopName,
+        sellerAccepted: true,
+        sellerAcceptedAt: now,
+        packedReady: existing?.packedReady ?? false,
+        packedAt: existing?.packedAt,
+        courierName: existing?.courierName,
+        trackingId: existing?.trackingId,
+        trackingUrl: existing?.trackingUrl,
+        rtoMarked: existing?.rtoMarked ?? false,
+        rtoCharge: existing?.rtoCharge ?? 0,
+        rtoReason: existing?.rtoReason,
+        rtoMarkedAt: existing?.rtoMarkedAt,
+        rtoCleared: existing?.rtoCleared,
+        settled: existing?.settled ?? false,
+        settledAmount: existing?.settledAmount,
+        settledUtr: existing?.settledUtr,
+        settledAt: existing?.settledAt,
+      },
+    };
+    setSellerFulfillments(nextFulfillments);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerFulfillments: nextFulfillments }
+    );
+    showToast(`Order ${orderId} accepted! Now pack it and mark Ready for Pickup.`, 'success');
+  };
+
+  const handleToggleSellerPackedReady = (
+    orderId: string,
+    seller: SellerAccount,
+    nextPacked: boolean
+  ) => {
+    const now = new Date().toISOString();
+    const key = getFulfillmentKey(orderId, seller.id);
+    const existing = sellerFulfillments[key];
+    const nextFulfillments: SellerOrderFulfillmentMap = {
+      ...sellerFulfillments,
+      [key]: {
+        key,
+        orderId,
+        sellerId: seller.id,
+        sellerShopName: seller.shopName,
+        sellerAccepted: existing?.sellerAccepted ?? true,
+        sellerAcceptedAt: existing?.sellerAcceptedAt || now,
+        packedReady: nextPacked,
+        packedAt: nextPacked ? now : undefined,
+        courierName: existing?.courierName,
+        trackingId: existing?.trackingId,
+        trackingUrl: existing?.trackingUrl,
+        rtoMarked: existing?.rtoMarked ?? false,
+        rtoCharge: existing?.rtoCharge ?? 0,
+        rtoReason: existing?.rtoReason,
+        rtoMarkedAt: existing?.rtoMarkedAt,
+        rtoCleared: existing?.rtoCleared,
+        settled: existing?.settled ?? false,
+        settledAmount: existing?.settledAmount,
+        settledUtr: existing?.settledUtr,
+        settledAt: existing?.settledAt,
+      },
+    };
+    setSellerFulfillments(nextFulfillments);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerFulfillments: nextFulfillments }
+    );
+    showToast(
+      nextPacked
+        ? `Order ${orderId} marked Packed & Ready for courier pickup!`
+        : `Order ${orderId} marked Pending Pack`,
+      'success'
+    );
+  };
+
+  const handleSubmitSellerHelpTicket = (
+    seller: SellerAccount,
+    payload: { orderId?: string; topic: string; message: string }
+  ) => {
+    const now = new Date().toISOString();
+    const ticketId = `STKT-${Date.now().toString().slice(-6)}`;
+    const newTicket: SellerHelpTicket = {
+      id: ticketId,
+      sellerId: seller.id,
+      sellerShopName: seller.shopName,
+      sellerPhone: seller.phone,
+      orderId: (payload.orderId || '').trim() || undefined,
+      topic: payload.topic.trim() || 'Order Issue',
+      message: payload.message.trim(),
+      messages: [
+        {
+          id: `${ticketId}-init`,
+          sender: 'seller',
+          senderName: seller.shopName,
+          text: payload.message.trim(),
+          createdAt: now,
+        },
+      ],
+      status: 'Open',
+      createdAt: now,
+    };
+    const nextSellerTickets = [newTicket, ...sellerHelpTickets];
+    setSellerHelpTickets(nextSellerTickets);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerHelpTickets: nextSellerTickets }
+    );
+    showToast('Help ticket sent to ZIVOKAM Admin!', 'success');
+  };
+
+  const handleSendSellerTicketMessage = (
+    ticketId: string,
+    seller: SellerAccount,
+    messageText: string
+  ) => {
+    const clean = messageText.trim();
+    if (!clean) {
+      showToast('Please write a message first', 'error');
+      return;
+    }
+    const target = sellerHelpTickets.find((tk) => tk.id === ticketId);
+    if (!target) return;
+    if (target.status === 'Resolved') {
+      showToast('Ticket is marked Resolved. Raise a new ticket if needed.', 'info');
+      return;
+    }
+    const now = new Date().toISOString();
+    const nextSellerTickets = sellerHelpTickets.map((tk) => {
+      if (tk.id !== ticketId) return tk;
+      const prevThread = getSellerTicketThread(tk);
+      return {
+        ...tk,
+        status: 'Open' as const,
+        messages: [
+          ...prevThread,
+          {
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            sender: 'seller' as const,
+            senderName: seller.shopName,
+            text: clean,
+            createdAt: now,
+          },
+        ],
+      };
+    });
+    setSellerHelpTickets(nextSellerTickets);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerHelpTickets: nextSellerTickets }
+    );
+    showToast('Message sent to ZIVOKAM Admin!', 'success');
+  };
+
+  const handleAdminReplySellerHelpTicket = (
+    ticketId: string,
+    replyText: string,
+    nextStatus: 'Replied' | 'Resolved' | 'Open' = 'Replied'
+  ) => {
+    const clean = replyText.trim();
+    if (nextStatus === 'Replied' && !clean) {
+      showToast('Write reply message first', 'error');
+      return;
+    }
+    const now = new Date().toISOString();
+    const nextSellerTickets = sellerHelpTickets.map((tk) => {
+      if (tk.id !== ticketId) return tk;
+      const prevThread = getSellerTicketThread(tk);
+      const updatedThread =
+        clean && nextStatus !== 'Open'
+          ? [
+              ...prevThread,
+              {
+                id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                sender: 'admin' as const,
+                senderName: 'ZIVOKAM Admin',
+                text: clean,
+                createdAt: now,
+              },
+            ]
+          : prevThread;
+      return {
+        ...tk,
+        adminReply: clean || tk.adminReply,
+        status: nextStatus,
+        repliedAt: clean ? now : tk.repliedAt,
+        resolvedAt: nextStatus === 'Resolved' ? now : undefined,
+        messages: updatedThread,
+      };
+    });
+    setSellerHelpTickets(nextSellerTickets);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerHelpTickets: nextSellerTickets }
+    );
+    showToast(
+      nextStatus === 'Resolved'
+        ? `Ticket ${ticketId} marked Resolved — chat closed`
+        : nextStatus === 'Open'
+        ? `Ticket ${ticketId} reopened`
+        : `Reply sent on ${ticketId}`,
+      'success'
+    );
+  };
+
+  const handleAdminDeleteSellerHelpTicket = (ticketId: string) => {
+    const nextSellerTickets = sellerHelpTickets.filter((tk) => tk.id !== ticketId);
+    setSellerHelpTickets(nextSellerTickets);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellerHelpTickets: nextSellerTickets }
+    );
+    showToast('Seller help ticket deleted', 'info');
+  };
+
+  const handleSubmitCategoryRequest = (
+    seller: SellerAccount,
+    categoryName: string,
+    subcategoryName: string,
+    suggestedEmoji: string
+  ) => {
+    const now = new Date().toISOString();
+    const req: SellerCategoryRequest = {
+      id: `CATREQ-${Date.now().toString().slice(-6)}`,
+      sellerId: seller.id,
+      sellerShopName: seller.shopName,
+      categoryName,
+      subcategoryName,
+      suggestedEmoji: suggestedEmoji || '🛍️',
+      status: 'pending',
+      createdAt: now,
+    };
+    const nextReqs = [req, ...categoryRequests];
+    setCategoryRequests(nextReqs);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { categoryRequests: nextReqs }
+    );
+    showToast('Category request sent to Admin for approval!', 'success');
+  };
+
+  const handleSubmitRtoPaymentUtr = (sellerId: string, utrRef: string, note: string) => {
+    const now = new Date().toISOString();
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            rtoUnblockRequested: true,
+            rtoUnblockUtr: utrRef,
+            rtoUnblockNote: note,
+            rtoUnblockRequestedAt: now,
+            updatedAt: now,
+          }
+        : s
+    );
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast('RTO Payment UTR submitted! Admin will verify & unblock your account shortly.', 'success');
+  };
+
+  /* --- Admin Marketplace Handlers --- */
+  const handleSaveMarketplaceConfig = (nextCfg: MarketplaceConfig) => {
+    setMarketplaceConfig(nextCfg);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { marketplaceConfig: nextCfg }
+    );
+    showToast(
+      nextCfg.enabled
+        ? 'Marketplace settings saved (Become a Seller is ON)'
+        : 'Marketplace hidden cleanly (Become a Seller is OFF)',
+      'success'
+    );
+  };
+
+  const handleUpdateSellerStatus = (
+    sellerId: string,
+    status: SellerAccount['status'],
+    reason?: string
+  ) => {
+    const now = new Date().toISOString();
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            status,
+            rejectedReason: reason || '',
+            updatedAt: now,
+          }
+        : s
+    );
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast(
+      status === 'rejected'
+        ? 'Seller application rejected with reason'
+        : `Seller status updated to ${status}`,
+      status === 'rejected' ? 'info' : 'success'
+    );
+  };
+
+  const handleDeleteSellerApplication = async (sellerId: string) => {
+    const target = sellers.find((s) => s.id === sellerId);
+    if (!target) return;
+    cloudPullEpochRef.current += 1;
+
+    const removedProductIds = products
+      .filter((p) => p.sellerId === sellerId)
+      .map((p) => p.id);
+
+    removedProductIds.forEach((pid) => pendingSavedProductsRef.current.delete(pid));
+
+    const nextSellers = sellers.filter((s) => s.id !== sellerId);
+    const nextProds = products.filter((p) => p.sellerId !== sellerId);
+    const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
+    const nextSellerMetaMap: ProductSellerMetaMap = { ...productSellerMetaMap };
+    removedProductIds.forEach((pid) => {
+      delete nextVariantsMap[pid];
+      delete nextSellerMetaMap[pid];
+    });
+    const nextCategoryReqs = categoryRequests.filter((r) => r.sellerId !== sellerId);
+
+    setSellers(nextSellers);
+    setProducts(nextProds);
+    setProductVariantsMap(nextVariantsMap);
+    setProductSellerMetaMap(nextSellerMetaMap);
+    setCategoryRequests(nextCategoryReqs);
+
+    if (sellerSession?.sellerId === sellerId) {
+      setSellerSession(null);
+    }
+
+    if (sbClientRef.current) {
+      try {
+        if (removedProductIds.length > 0) {
+          const { error: delErr } = await sbClientRef.current
+            .from('zivora_products')
+            .delete()
+            .in('id', removedProductIds);
+          if (delErr) throw delErr;
+        }
+      } catch (err) {
+        setCloudError(extractSupabaseError(err));
+      }
+    }
+
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      nextVariantsMap,
+      {
+        sellers: nextSellers,
+        productSellerMetaMap: nextSellerMetaMap,
+        categoryRequests: nextCategoryReqs,
+      }
+    );
+
+    showToast(`Seller application "${target.shopName}" deleted`, 'info');
+  };
+
+  const handleUpdateSellerCommission = (sellerId: string, customCommissionPct: number | null) => {
+    const now = new Date().toISOString();
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            customCommissionPct: customCommissionPct === null ? undefined : customCommissionPct,
+            updatedAt: now,
+          }
+        : s
+    );
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast(
+      customCommissionPct === null
+        ? 'Seller commission reset to global default'
+        : `Custom commission ${customCommissionPct}% saved`,
+      'success'
+    );
+  };
+
+  const handleVerifyRtoAndUnblockSeller = (sellerId: string, note?: string) => {
+    const targetSeller = sellers.find((s) => s.id === sellerId);
+    if (!targetSeller) return;
+    const summary = computeSellerWalletSummary(
+      targetSeller,
+      orders,
+      products,
+      sellerFulfillments,
+      sellerLedger,
+      marketplaceConfig
+    );
+    const now = new Date().toISOString();
+
+    // Mark all unpaid RTO fulfillments for this seller as cleared
+    const nextFulfillments: SellerOrderFulfillmentMap = { ...sellerFulfillments };
+    Object.entries(nextFulfillments).forEach(([k, ful]) => {
+      if (ful.sellerId === sellerId && ful.rtoMarked && !ful.rtoCleared) {
+        nextFulfillments[k] = { ...ful, rtoCleared: true };
+      }
+    });
+
+    const newEntry: SellerLedgerEntry = {
+      id: `LED-${Date.now()}-RTOCLR`,
+      sellerId,
+      type: 'rto_paid_unblock',
+      amount: summary.rtoDueAmount,
+      note: `RTO Dues Paid & Account Unblocked${targetSeller.rtoUnblockUtr ? ` (UTR: ${targetSeller.rtoUnblockUtr})` : ''}${note ? ` · ${note}` : ''}`,
+      createdAt: now,
+    };
+    const nextLedger = [newEntry, ...sellerLedger];
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            status: 'approved' as const,
+            rejectedReason: '',
+            unpaidRtoCount: 0,
+            rtoUnblockRequested: false,
+            rtoUnblockUtr: '',
+            rtoUnblockNote: '',
+            updatedAt: now,
+          }
+        : s
+    );
+
+    setSellerFulfillments(nextFulfillments);
+    setSellerLedger(nextLedger);
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      {
+        sellers: nextSellers,
+        sellerFulfillments: nextFulfillments,
+        sellerLedger: nextLedger,
+      }
+    );
+    showToast(`${targetSeller.shopName} RTO dues cleared & account unblocked!`, 'success');
+  };
+
+  const handleSettleSellerPayout = (sellerId: string, payoutUtr: string) => {
+    const targetSeller = sellers.find((s) => s.id === sellerId);
+    if (!targetSeller) return;
+    const summary = computeSellerWalletSummary(
+      targetSeller,
+      orders,
+      products,
+      sellerFulfillments,
+      sellerLedger,
+      marketplaceConfig
+    );
+    if (summary.netPayableBalance <= 0) {
+      showToast('No positive payout balance available to settle yet', 'error');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextFulfillments: SellerOrderFulfillmentMap = { ...sellerFulfillments };
+    const addedEntries: SellerLedgerEntry[] = [];
+
+    // 1. Recover any unpaid RTOs from this payout
+    if (summary.rtoDueAmount > 0) {
+      Object.entries(nextFulfillments).forEach(([k, ful]) => {
+        if (ful.sellerId === sellerId && ful.rtoMarked && !ful.rtoCleared) {
+          nextFulfillments[k] = { ...ful, rtoCleared: true };
+        }
+      });
+      addedEntries.push({
+        id: `LED-${Date.now()}-RCV`,
+        sellerId,
+        type: 'rto_recovered',
+        amount: summary.rtoDueAmount,
+        note: `Auto-Recovered ₹${summary.rtoDueAmount} RTO Dues (${summary.unpaidRtoCount} prior RTO)`,
+        createdAt: now,
+      });
+    }
+
+    // 2. Mark all 'available' delivered order rows as settled
+    summary.orderRows
+      .filter((r) => r.stage === 'available')
+      .forEach((row) => {
+        const key = getFulfillmentKey(row.order.id, sellerId);
+        const existing = nextFulfillments[key];
+        nextFulfillments[key] = {
+          key,
+          orderId: row.order.id,
+          sellerId,
+          sellerShopName: targetSeller.shopName,
+          packedReady: existing?.packedReady ?? true,
+          packedAt: existing?.packedAt,
+          courierName: existing?.courierName || row.order.courier_name,
+          trackingId: existing?.trackingId || row.order.tracking_id,
+          trackingUrl: existing?.trackingUrl || row.order.tracking_url,
+          rtoMarked: existing?.rtoMarked ?? false,
+          rtoCharge: existing?.rtoCharge ?? 0,
+          rtoReason: existing?.rtoReason,
+          rtoMarkedAt: existing?.rtoMarkedAt,
+          rtoCleared: existing?.rtoCleared,
+          settled: true,
+          settledAmount: row.netPayout,
+          settledUtr: payoutUtr,
+          settledAt: now,
+        };
+      });
+
+    addedEntries.unshift({
+      id: `LED-${Date.now()}-PAY`,
+      sellerId,
+      type: 'order_settled',
+      amount: summary.netPayableBalance,
+      note:
+        summary.rtoDueAmount > 0
+          ? `Payout Settled (UTR: ${payoutUtr}) · Gross ₹${summary.grossAvailableBeforeRto} minus ₹${summary.rtoDueAmount} RTO`
+          : `Payout Settled (UTR: ${payoutUtr}) · ${summary.orderRows.filter((r) => r.stage === 'available').length} order(s)`,
+      createdAt: now,
+    });
+
+    const nextLedger = [...addedEntries, ...sellerLedger];
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId
+        ? {
+            ...s,
+            unpaidRtoCount: 0,
+            ...(s.status === 'blocked_rto'
+              ? { status: 'approved' as const, rejectedReason: '' }
+              : {}),
+            updatedAt: now,
+          }
+        : s
+    );
+
+    setSellerFulfillments(nextFulfillments);
+    setSellerLedger(nextLedger);
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      {
+        sellers: nextSellers,
+        sellerFulfillments: nextFulfillments,
+        sellerLedger: nextLedger,
+      }
+    );
+    showToast(`Settled ₹${summary.netPayableBalance} to ${targetSeller.shopName}!`, 'success');
+  };
+
+  const handleApproveSellerProduct = (productId: string) => {
+    const existingMeta = productSellerMetaMap[productId];
+    const targetProd = products.find((p) => p.id === productId);
+    if (!targetProd) return;
+
+    const nextMeta = {
+      ...(existingMeta || {
+        sellerId: targetProd.sellerId || '',
+        sellerShopName: targetProd.sellerShopName || 'Seller',
+        weightGrams: targetProd.weightGrams || 250,
+      }),
+      approvalStatus: 'approved' as const,
+      rejectionReason: '',
+    };
+    const nextSellerMetaMap: ProductSellerMetaMap = {
+      ...productSellerMetaMap,
+      [productId]: nextMeta,
+    };
+    setProductSellerMetaMap(nextSellerMetaMap);
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId ? { ...p, approvalStatus: 'approved', rejectionReason: '' } : p
+      )
+    );
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { productSellerMetaMap: nextSellerMetaMap }
+    );
+    showToast(`"${targetProd.title}" approved & live on store!`, 'success');
+  };
+
+  const handleRejectSellerProduct = (productId: string, reason: string) => {
+    const existingMeta = productSellerMetaMap[productId];
+    const targetProd = products.find((p) => p.id === productId);
+    if (!targetProd) return;
+
+    const nextMeta = {
+      ...(existingMeta || {
+        sellerId: targetProd.sellerId || '',
+        sellerShopName: targetProd.sellerShopName || 'Seller',
+        weightGrams: targetProd.weightGrams || 250,
+      }),
+      approvalStatus: 'rejected' as const,
+      rejectionReason: reason,
+    };
+    const nextSellerMetaMap: ProductSellerMetaMap = {
+      ...productSellerMetaMap,
+      [productId]: nextMeta,
+    };
+    setProductSellerMetaMap(nextSellerMetaMap);
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.id === productId ? { ...p, approvalStatus: 'rejected', rejectionReason: reason } : p
+      )
+    );
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { productSellerMetaMap: nextSellerMetaMap }
+    );
+    showToast(`"${targetProd.title}" rejected`, 'info');
+  };
+
+  const handleAdminResetSellerPin = (sellerId: string, newPin: string) => {
+    const cleanPin = newPin.trim();
+    if (cleanPin.length < 4) {
+      showToast('Seller PIN must be at least 4 characters/digits', 'error');
+      return;
+    }
+    const now = new Date().toISOString();
+    const nextSellers = sellers.map((s) =>
+      s.id === sellerId ? { ...s, passcode: cleanPin, updatedAt: now } : s
+    );
+    setSellers(nextSellers);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { sellers: nextSellers }
+    );
+    showToast(`Login PIN updated to "${cleanPin}"`, 'success');
+  };
+
+  const handleAdminSaveSellerProduct = async (
+    productId: string,
+    updates: {
+      title: string;
+      main_category: string;
+      sub_category: string;
+      mrp: number;
+      price: number;
+      stock: number;
+      weightGrams: number;
+      sizes: string[];
+      material: string;
+      dimensions: string;
+      care: string;
+      description: string;
+      images: string[];
+    },
+    approveNow: boolean
+  ): Promise<boolean> => {
+    const targetProd = products.find((p) => p.id === productId);
+    if (!targetProd) return false;
+    cloudPullEpochRef.current += 1;
+
+    const cleanImages = normalizeImageList(updates.images);
+    const nextApprovalStatus = approveNow ? 'approved' : targetProd.approvalStatus || 'pending';
+    const cleanWeight = Math.max(50, Math.round(Number(updates.weightGrams) || 350));
+
+    const updatedProd: Product = {
+      ...targetProd,
+      title: updates.title.trim() || targetProd.title,
+      main_category: updates.main_category.trim() || targetProd.main_category,
+      sub_category: updates.sub_category.trim(),
+      mrp: Math.max(Number(updates.price) || 0, Math.round(Number(updates.mrp) || 0)),
+      price: Math.max(1, Math.round(Number(updates.price) || targetProd.price)),
+      stock: Math.max(0, Math.round(Number(updates.stock) || 0)),
+      weightGrams: cleanWeight,
+      sizes: updates.sizes,
+      material: updates.material.trim(),
+      dimensions: updates.dimensions.trim(),
+      care: updates.care.trim(),
+      description: updates.description.trim(),
+      images: cleanImages.length ? cleanImages : targetProd.images,
+      approvalStatus: nextApprovalStatus,
+      rejectionReason: approveNow ? '' : targetProd.rejectionReason,
+    };
+
+    const existingMeta = productSellerMetaMap[productId];
+    const nextSellerMetaMap: ProductSellerMetaMap = {
+      ...productSellerMetaMap,
+      [productId]: {
+        sellerId: existingMeta?.sellerId || targetProd.sellerId || '',
+        sellerShopName: existingMeta?.sellerShopName || targetProd.sellerShopName || 'Seller',
+        weightGrams: cleanWeight,
+        approvalStatus: nextApprovalStatus,
+        rejectionReason: approveNow ? '' : existingMeta?.rejectionReason || '',
+      },
+    };
+
+    pendingSavedProductsRef.current.set(productId, {
+      product: updatedProd,
+      expiresAt: Date.now() + 25_000,
+    });
+    setProductSellerMetaMap(nextSellerMetaMap);
+    setProducts((prev) => prev.map((p) => (p.id === productId ? updatedProd : p)));
+
+    if (sbClientRef.current) {
+      try {
+        const { error } = await sbClientRef.current
+          .from('zivora_products')
+          .upsert(toDbProduct(updatedProd));
+        if (error) throw error;
+        await syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
+          productVariantsMap,
+          { productSellerMetaMap: nextSellerMetaMap }
+        );
+      } catch (err) {
+        const msg = extractSupabaseError(err);
+        setCloudError(msg);
+        showToast(`Cloud sync failed: ${msg}`, 'error');
+        return false;
+      }
+    }
+
+    showToast(
+      approveNow
+        ? `"${updatedProd.title}" corrected & approved live!`
+        : `"${updatedProd.title}" updated!`,
+      'success'
+    );
+    return true;
+  };
+
+  const handleApproveCategoryRequest = (reqId: string, emojiOverride?: string) => {
+    const req = categoryRequests.find((r) => r.id === reqId);
+    if (!req) return;
+    const now = new Date().toISOString();
+    const emoji = (emojiOverride || req.suggestedEmoji || '🛍️').trim() || '🛍️';
+    const existingCat = categories.find(
+      (c) => c.name.trim().toLowerCase() === req.categoryName.trim().toLowerCase()
+    );
+
+    let nextCats: Category[];
+    const cleanSub = (req.subcategoryName || '').trim();
+    if (existingCat) {
+      nextCats = categories.map((c) => {
+        if (c.id !== existingCat.id) return c;
+        if (cleanSub && !c.subcategories.some((s) => s.toLowerCase() === cleanSub.toLowerCase())) {
+          return { ...c, subcategories: [...c.subcategories, cleanSub] };
+        }
+        return c;
+      });
+    } else {
+      nextCats = [
+        ...categories,
+        {
+          id: `mc-${Date.now()}`,
+          name: req.categoryName.trim(),
+          emoji,
+          subcategories: cleanSub ? [cleanSub] : [],
+        },
+      ];
+    }
+
+    const nextReqs = categoryRequests.map((r) =>
+      r.id === reqId ? { ...r, status: 'approved' as const, updatedAt: now } : r
+    );
+    setCategories(nextCats);
+    setCategoryRequests(nextReqs);
+    void syncStoreStateToCloud(
+      nextCats,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { categoryRequests: nextReqs }
+    );
+    showToast(`Category "${req.categoryName}" approved & added to store catalog!`, 'success');
+  };
+
+  const handleRejectCategoryRequest = (reqId: string, note?: string) => {
+    const now = new Date().toISOString();
+    const nextReqs = categoryRequests.map((r) =>
+      r.id === reqId ? { ...r, status: 'rejected' as const, adminNote: note || '', updatedAt: now } : r
+    );
+    setCategoryRequests(nextReqs);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { categoryRequests: nextReqs }
+    );
+    showToast('Category request rejected', 'info');
+  };
+
+  const handleDeleteCategoryRequest = (reqId: string) => {
+    const nextReqs = categoryRequests.filter((r) => r.id !== reqId);
+    setCategoryRequests(nextReqs);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      { categoryRequests: nextReqs }
+    );
+    showToast('Category request deleted', 'info');
+  };
+
+  const handleMarkSellerOrderRto = (
+    orderId: string,
+    sellerId: string,
+    rtoCharge: number,
+    reason: string
+  ) => {
+    const cleanCharge = Math.max(0, Math.round(Number(rtoCharge) || marketplaceConfig.defaultRtoCharge));
+    const key = getFulfillmentKey(orderId, sellerId);
+    if (sellerFulfillments[key]?.rtoMarked) {
+      showToast('RTO already applied for this order & seller', 'info');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const existingFul = sellerFulfillments[key];
+    const targetSeller = sellers.find((s) => s.id === sellerId);
+    const nextFulfillments: SellerOrderFulfillmentMap = {
+      ...sellerFulfillments,
+      [key]: {
+        key,
+        orderId,
+        sellerId,
+        sellerShopName: targetSeller?.shopName || existingFul?.sellerShopName || 'Seller',
+        packedReady: existingFul?.packedReady ?? true,
+        packedAt: existingFul?.packedAt,
+        courierName: existingFul?.courierName,
+        trackingId: existingFul?.trackingId,
+        trackingUrl: existingFul?.trackingUrl,
+        rtoMarked: true,
+        rtoCharge: cleanCharge,
+        rtoReason: reason,
+        rtoMarkedAt: now,
+        rtoCleared: false,
+        settled: existingFul?.settled ?? false,
+        settledAmount: existingFul?.settledAmount,
+        settledUtr: existingFul?.settledUtr,
+        settledAt: existingFul?.settledAt,
+      },
+    };
+
+    const unpaidRtoCount = Object.values(nextFulfillments).filter(
+      (f) => f.sellerId === sellerId && f.rtoMarked && !f.rtoCleared
+    ).length;
+    const hitLimit = unpaidRtoCount >= Math.max(1, marketplaceConfig.maxUnpaidRtos);
+
+    const nextSellers = sellers.map((s) => {
+      if (s.id !== sellerId) return s;
+      return {
+        ...s,
+        unpaidRtoCount,
+        status: hitLimit ? ('blocked_rto' as const) : s.status,
+        rejectedReason: hitLimit
+          ? `Auto-blocked after ${unpaidRtoCount} unpaid RTOs (Limit: ${marketplaceConfig.maxUnpaidRtos})`
+          : s.rejectedReason,
+        updatedAt: now,
+      };
+    });
+
+    const newLedgerEntry: SellerLedgerEntry = {
+      id: `LED-${Date.now()}-RTO`,
+      sellerId,
+      orderId,
+      type: 'rto_penalty',
+      amount: -cleanCharge,
+      note: `RTO Penalty on #${orderId} (${reason || 'Customer rejected / undelivered parcel'})`,
+      createdAt: now,
+    };
+    const nextLedger = [newLedgerEntry, ...sellerLedger];
+
+    setSellerFulfillments(nextFulfillments);
+    setSellers(nextSellers);
+    setSellerLedger(nextLedger);
+    void syncStoreStateToCloud(
+      categories,
+      coupons,
+      settings,
+      lifecycleConfig,
+      tickets,
+      visitedCustomers,
+      returnRequests,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      {
+        sellers: nextSellers,
+        sellerFulfillments: nextFulfillments,
+        sellerLedger: nextLedger,
+      }
+    );
+
+    if (hitLimit) {
+      showToast(
+        `RTO -₹${cleanCharge} applied! ${targetSeller?.shopName || 'Seller'} hit ${unpaidRtoCount}/${marketplaceConfig.maxUnpaidRtos} RTO limit & was AUTO-BLOCKED.`,
+        'error'
+      );
+    } else {
+      showToast(
+        `RTO -₹${cleanCharge} debited from ${targetSeller?.shopName || 'Seller'} wallet (${unpaidRtoCount}/${marketplaceConfig.maxUnpaidRtos}).`,
+        'info'
+      );
+    }
+  };
+
+  /* =========================
    * STOREFRONT FILTERED & SORTED PRODUCTS
    * ========================= */
+  const sellerByIdMap = useMemo(
+    () => new Map(sellers.map((s) => [s.id, s])),
+    [sellers]
+  );
+
+  const storefrontVisibleProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (!p.sellerId) return true;
+      if (!marketplaceConfig.enabled) return false;
+      const owner = sellerByIdMap.get(p.sellerId);
+      if (!owner || owner.status !== 'approved') return false;
+      return p.approvalStatus !== 'pending' && p.approvalStatus !== 'rejected';
+    });
+  }, [products, marketplaceConfig.enabled, sellerByIdMap]);
+
+  const activeSellerFilterObj = useMemo(
+    () => (activeSellerFilter !== 'ALL' ? sellerByIdMap.get(activeSellerFilter) || null : null),
+    [activeSellerFilter, sellerByIdMap]
+  );
+
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = products.filter((p) => {
+    const list = storefrontVisibleProducts.filter((p) => {
+      if (activeSellerFilter !== 'ALL' && p.sellerId !== activeSellerFilter) return false;
       if (activeCategory !== 'ALL' && p.main_category !== activeCategory) return false;
       if (activeSubcategory !== 'ALL' && p.sub_category !== activeSubcategory) return false;
       const pr = Number(p.price);
@@ -2314,7 +4036,7 @@ export default function App() {
       if (priceFilter === 'T4' && pr > settings.priceZoneUnder4) return false;
       if (priceFilter === 'WHOLESALE' && pr < settings.priceZoneWholesaleMin) return false;
       if (q) {
-        const hay = `${p.title} ${p.main_category} ${p.sub_category} ${p.description}`.toLowerCase();
+        const hay = `${p.title} ${p.main_category} ${p.sub_category} ${p.description} ${p.sellerShopName || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -2327,7 +4049,16 @@ export default function App() {
       return [...list].sort((a, b) => Number(b.price) - Number(a.price));
     }
     return list;
-  }, [products, activeCategory, activeSubcategory, priceFilter, searchQuery, sortBy, settings]);
+  }, [
+    storefrontVisibleProducts,
+    activeSellerFilter,
+    activeCategory,
+    activeSubcategory,
+    priceFilter,
+    searchQuery,
+    sortBy,
+    settings,
+  ]);
 
   const t = UI_DICT[lang];
   const displaySettings = useMemo(
@@ -2404,7 +4135,14 @@ export default function App() {
           returnRequests={returnRequests}
           tickets={tickets}
           visitedCustomers={visitedCustomers}
+          deletedCustomers={deletedCustomers}
           stockNotifyRequests={stockNotifyRequests}
+          marketplaceConfig={marketplaceConfig}
+          sellers={sellers}
+          categoryRequests={categoryRequests}
+          sellerFulfillments={sellerFulfillments}
+          sellerLedger={sellerLedger}
+          sellerHelpTickets={sellerHelpTickets}
           supabaseUrl={supabaseUrl}
           supabaseKey={supabaseKey}
           cloudConnected={cloudConnected}
@@ -2419,6 +4157,22 @@ export default function App() {
           onSaveOrderTracking={handleSaveOrderTracking}
           onDeleteOrder={handleDeleteOrder}
           onOpenInvoice={(ord) => setInvoiceOrder(ord)}
+          onSaveMarketplaceConfig={handleSaveMarketplaceConfig}
+          onUpdateSellerStatus={handleUpdateSellerStatus}
+          onDeleteSellerApplication={handleDeleteSellerApplication}
+          onUpdateSellerCommission={handleUpdateSellerCommission}
+          onResetSellerPin={handleAdminResetSellerPin}
+          onVerifyRtoAndUnblockSeller={handleVerifyRtoAndUnblockSeller}
+          onSettleSellerPayout={handleSettleSellerPayout}
+          onApproveSellerProduct={handleApproveSellerProduct}
+          onRejectSellerProduct={handleRejectSellerProduct}
+          onSaveSellerProductEdit={handleAdminSaveSellerProduct}
+          onApproveCategoryRequest={handleApproveCategoryRequest}
+          onRejectCategoryRequest={handleRejectCategoryRequest}
+          onDeleteCategoryRequest={handleDeleteCategoryRequest}
+          onMarkSellerOrderRto={handleMarkSellerOrderRto}
+          onReplySellerHelpTicket={handleAdminReplySellerHelpTicket}
+          onDeleteSellerHelpTicket={handleAdminDeleteSellerHelpTicket}
           onAddCategory={(name, emoji) => {
             if (categories.some((c) => c.name.toLowerCase() === name.toLowerCase())) {
               showToast('Category already exists', 'error');
@@ -2527,7 +4281,10 @@ export default function App() {
                 v.visitorId !== customerKey &&
                 v.name !== customerKey
             );
+            const nextAddresses = { ...customerAddresses };
+            delete nextAddresses[customerKey];
             setVisitedCustomers(nextVisited);
+            setCustomerAddresses(nextAddresses);
             syncStoreStateToCloud(
               categories,
               coupons,
@@ -2535,7 +4292,9 @@ export default function App() {
               lifecycleConfig,
               tickets,
               nextVisited,
-              returnRequests
+              returnRequests,
+              orderTrackingMap,
+              nextAddresses
             );
             showToast('Customer record deleted', 'info');
           }}
@@ -2651,6 +4410,7 @@ export default function App() {
             onClick={() => {
               setActiveCategory('ALL');
               setActiveSubcategory('ALL');
+              setActiveSellerFilter('ALL');
               setPriceFilter('ALL');
               setSearchQuery('');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2736,6 +4496,20 @@ export default function App() {
               <ClipboardList className="w-4 h-4 text-slate-600" />
               <span>{t.myOrders}</span>
             </button>
+
+            {marketplaceConfig.enabled && (
+              <button
+                type="button"
+                onClick={() => setSellerPortalOpen(true)}
+                className="px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                <Store className="w-4 h-4 shrink-0" />
+                <span className="hidden md:inline">
+                  {activeSeller ? activeSeller.shopName.split(' ')[0] : 'Become a Seller'}
+                </span>
+                <span className="md:hidden">Sell</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -2983,7 +4757,9 @@ export default function App() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
             {categories.map((cat, idx) => {
-              const count = products.filter((p) => p.main_category === cat.name).length;
+              const count = storefrontVisibleProducts.filter(
+                (p) => p.main_category === cat.name
+              ).length;
               const active = activeCategory === cat.name;
               const displayName = localizeCategoryName(cat.name, lang);
               return (
@@ -3080,6 +4856,40 @@ export default function App() {
           </div>
         </section>
 
+        {/* Seller Shop Filter Banner (when viewing a specific seller shop link) */}
+        {marketplaceConfig.enabled && activeSellerFilter !== 'ALL' && (
+          <div className="bg-slate-900 text-white rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-sm border border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-400/30 text-amber-300 flex items-center justify-center shrink-0">
+                <Store className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                  Verified Seller Storefront
+                </p>
+                <h2 className="text-sm sm:text-base font-extrabold text-white">
+                  {activeSellerFilterObj?.shopName || 'Partner Seller Shop'}
+                  {activeSellerFilterObj?.pickupCity
+                    ? ` · ${activeSellerFilterObj.pickupCity}`
+                    : ''}
+                </h2>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSellerFilter('ALL');
+                if (window.location.search.includes('seller=')) {
+                  window.history.replaceState(null, '', window.location.pathname);
+                }
+              }}
+              className="px-3.5 py-2 rounded-xl bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold transition"
+            >
+              View All Store Products
+            </button>
+          </div>
+        )}
+
         {/* Product Grid Section */}
         <section id="catalog-section" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -3124,17 +4934,18 @@ export default function App() {
             <div className="py-16 text-center bg-white rounded-3xl border border-slate-200">
               <Package className="w-10 h-10 mx-auto text-slate-300 mb-3" />
               <h3 className="text-base font-bold text-slate-700">
-                {products.length === 0 ? t.catalogUpdatingTitle : t.noProductsTitle}
+                {storefrontVisibleProducts.length === 0 ? t.catalogUpdatingTitle : t.noProductsTitle}
               </h3>
               <p className="text-xs text-slate-500 mt-1">
-                {products.length === 0 ? t.catalogUpdatingHint : t.noProductsHint}
+                {storefrontVisibleProducts.length === 0 ? t.catalogUpdatingHint : t.noProductsHint}
               </p>
-              {products.length > 0 && (
+              {storefrontVisibleProducts.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
                     setActiveCategory('ALL');
                     setActiveSubcategory('ALL');
+                    setActiveSellerFilter('ALL');
                     setPriceFilter('ALL');
                     setSearchQuery('');
                   }}
@@ -3244,6 +5055,12 @@ export default function App() {
                         <h3 className="text-xs sm:text-sm font-bold text-slate-900 mt-1 line-clamp-2 leading-snug">
                           {p.title}
                         </h3>
+                        {marketplaceConfig.enabled && p.sellerId && p.sellerShopName && (
+                          <p className="text-[11px] font-semibold text-slate-500 truncate mt-0.5 flex items-center gap-1">
+                            <Store className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>Sold by {p.sellerShopName}</span>
+                          </p>
+                        )}
                         {variants.length > 0 && (
                           <div
                             className="flex items-center gap-1.5 mt-1.5 flex-wrap"
@@ -3520,6 +5337,17 @@ export default function App() {
                       <Phone className="w-3.5 h-3.5 text-amber-300" />
                       <span>{t.callNowBtn}</span>
                     </a>
+                    {displaySettings.whatsappGroupUrl?.trim() && (
+                      <a
+                        href={displaySettings.whatsappGroupUrl.trim()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/40 text-amber-300 text-[11px] font-bold transition"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>{t.joinWhatsappGroupBtn}</span>
+                      </a>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -3542,6 +5370,16 @@ export default function App() {
             >
               {t.trackOrdersInvoice}
             </button>
+            {marketplaceConfig.enabled && (
+              <button
+                type="button"
+                onClick={() => setSellerPortalOpen(true)}
+                className="inline-flex items-center gap-1.5 text-amber-300 hover:underline font-bold pt-0.5"
+              >
+                <Store className="w-3.5 h-3.5" />
+                <span>Become a Seller on {displaySettings.storeName}</span>
+              </button>
+            )}
           </div>
           <div className="space-y-2.5">
             <h4 className="font-bold text-white uppercase tracking-wider text-[11px]">
@@ -3633,7 +5471,7 @@ export default function App() {
       {/* Modals & Drawers */}
       <ProductDetailModal
         product={selectedProduct}
-        allProducts={products}
+        allProducts={storefrontVisibleProducts}
         initialColorId={selectedProductInitialColorId}
         settings={displaySettings}
         lang={lang}
@@ -3646,6 +5484,19 @@ export default function App() {
           setSelectedProductInitialColorId(p.color_variants?.[0]?.id || '');
           setSelectedProduct(p);
         }}
+        onFilterBySeller={
+          marketplaceConfig.enabled
+            ? (sid) => {
+                setSelectedProduct(null);
+                setActiveSellerFilter(sid);
+                setActiveCategory('ALL');
+                setActiveSubcategory('ALL');
+                window.setTimeout(() => {
+                  document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
+                }, 80);
+              }
+            : undefined
+        }
         onClose={() => {
           setSelectedProduct(null);
           setSelectedProductInitialColorId('');
@@ -3741,6 +5592,7 @@ export default function App() {
         onOpenInvoice={(ord) => setInvoiceOrder(ord)}
         onCustomerCancelOrder={handleCustomerCancelOrder}
         onRaiseTicket={handleRaiseTicket}
+        onCustomerReplyTicket={handleCustomerReplyTicket}
         onSubmitReturnProof={handleSubmitReturnProof}
         onRateProduct={handleRateProduct}
         onOpenProduct={(prod) => {
@@ -3789,6 +5641,37 @@ export default function App() {
           setAdminMode(true);
           showToast('Welcome to ZIVOKAM Admin Dashboard', 'success');
         }}
+        onToast={showToast}
+      />
+
+      <SellerPortalModal
+        open={sellerPortalOpen && marketplaceConfig.enabled}
+        marketplaceConfig={marketplaceConfig}
+        settings={displaySettings}
+        categories={categories}
+        products={products}
+        orders={orders}
+        sellers={sellers}
+        activeSeller={activeSeller}
+        categoryRequests={categoryRequests}
+        fulfillments={sellerFulfillments}
+        ledger={sellerLedger}
+        helpTickets={sellerHelpTickets}
+        onClose={() => setSellerPortalOpen(false)}
+        onSellerLogin={handleSellerLogin}
+        onSellerRegister={handleSellerRegister}
+        onSellerReapply={handleReapplySellerApplication}
+        onSellerLogout={handleSellerLogout}
+        onSaveSellerProduct={handleSaveSellerProduct}
+        onDeleteSellerProduct={handleDeleteSellerProduct}
+        onQuickUpdateSellerStock={handleQuickUpdateSellerStock}
+        onAcceptSellerOrder={handleAcceptSellerOrder}
+        onTogglePackedReady={handleToggleSellerPackedReady}
+        onSubmitCategoryRequest={handleSubmitCategoryRequest}
+        onSubmitRtoPaymentUtr={handleSubmitRtoPaymentUtr}
+        onSubmitHelpTicket={handleSubmitSellerHelpTicket}
+        onSendHelpTicketMessage={handleSendSellerTicketMessage}
+        onUploadMedia={handleUploadImageToCloud}
         onToast={showToast}
       />
 

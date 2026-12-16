@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, ImagePlus, Trash2, X } from 'lucide-react';
+import { Copy, Download, ImagePlus, MessageCircle, Trash2, X } from 'lucide-react';
 import {
   CouponCode,
   OrderRecord,
@@ -17,6 +17,7 @@ import {
 import { RichHighlightText } from '../../utils/richText';
 import {
   compressProductPhotoToDataUrl,
+  copyTextToClipboard,
   downloadCsvFile,
   formatDateTimeIN,
 } from '../../utils/vault';
@@ -71,11 +72,39 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
 
   return (
     <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-5">
-      <div>
-        <h2 className="text-lg font-extrabold text-slate-900">Manage Discount Coupon Codes</h2>
-        <p className="text-xs text-slate-500">
-          Create promo codes for all payments or exclusive Online UPI discounts (automatically blocked on COD)
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-extrabold text-slate-900">Manage Discount Coupon Codes</h2>
+          <p className="text-xs text-slate-500">
+            Create promo codes for all payments or exclusive Online UPI discounts (automatically blocked on COD)
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (!coupons.length) {
+              onToast('No coupons to export', 'error');
+              return;
+            }
+            const headers = ['Coupon Code', 'Discount (INR)', 'Min Order (INR)', 'Payment Scope', 'Status'];
+            const rows = coupons.map((c) => [
+              c.code,
+              c.discount,
+              c.minOrder,
+              c.paymentScope === 'UPI' ? 'Online UPI Only' : 'All (UPI + COD)',
+              c.active ? 'Active' : 'Paused',
+            ]);
+            downloadCsvFile(
+              `ZIVOKAM_Coupons_${new Date().toISOString().slice(0, 10)}.csv`,
+              [headers, ...rows]
+            );
+            onToast(`Downloaded ${coupons.length} coupons CSV`, 'success');
+          }}
+          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+        >
+          <Download className="w-4 h-4" />
+          <span>Download CSV</span>
+        </button>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
@@ -776,9 +805,33 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
       {/* Payment, Shipping & Password */}
       <div className="space-y-3 border-t border-slate-100 pt-4">
         <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand">
-          3. UPI QR Settings, COD Minimum, Shipping &amp; Admin Password
+          3. UPI QR Settings, Open COD + Extra Fee, Shipping &amp; Admin Password
         </h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <label className="flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.codUnlockAll !== false}
+              onChange={(e) => {
+                const unlock = e.target.checked;
+                setDraft((prev) => ({
+                  ...prev,
+                  codUnlockAll: unlock,
+                  codMinAmount: unlock ? 0 : Math.max(99, prev.codMinAmount || 299),
+                  trust3:
+                    unlock && prev.trust3 === 'COD Above ₹299'
+                      ? 'COD on All Orders'
+                      : prev.trust3,
+                }));
+              }}
+            />
+            <span>Open COD for All Orders (No Minimum Cart Lock)</span>
+          </label>
+          <span className="text-[11px] text-amber-900">
+            Anyone can choose COD, and your COD Extra Fee below is added automatically!
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
           <div>
             <label className="font-bold text-slate-700 block mb-1">Merchant UPI ID (QR)</label>
             <input
@@ -798,16 +851,34 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             />
           </div>
           <div>
-            <label className="font-bold text-slate-700 block mb-1">COD Minimum Cart (₹)</label>
+            <label className="font-bold text-slate-700 block mb-1">
+              COD Extra Fee (₹) <span className="text-emerald-700 font-semibold">(Auto-Added)</span>
+            </label>
             <input
               type="number"
               min={0}
-              value={draft.codMinAmount}
+              value={draft.codExtraFee ?? 29}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                setField('codExtraFee', Number.isFinite(n) ? Math.max(0, n) : 0);
+              }}
+              className="w-full px-3 py-2 border border-amber-300 bg-amber-50/40 rounded-xl tabular-nums font-bold"
+            />
+          </div>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">
+              COD Minimum Lock (₹) {draft.codUnlockAll !== false && '(Disabled)'}
+            </label>
+            <input
+              type="number"
+              min={0}
+              disabled={draft.codUnlockAll !== false}
+              value={draft.codUnlockAll !== false ? 0 : draft.codMinAmount}
               onChange={(e) => {
                 const n = Number(e.target.value);
                 setField('codMinAmount', Number.isFinite(n) ? Math.max(0, n) : 0);
               }}
-              className="w-full px-3 py-2 border border-slate-300 rounded-xl tabular-nums"
+              className="w-full px-3 py-2 border border-slate-300 rounded-xl tabular-nums disabled:bg-slate-100 disabled:text-slate-400"
             />
           </div>
         </div>
@@ -1006,6 +1077,18 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
             />
           </div>
           <div>
+            <label className="font-bold text-slate-700 block mb-1">
+              WhatsApp Deals Group / Channel Link
+            </label>
+            <input
+              type="url"
+              value={draft.whatsappGroupUrl || ''}
+              onChange={(e) => setField('whatsappGroupUrl', e.target.value)}
+              placeholder="https://whatsapp.com/channel/... or https://chat.whatsapp.com/..."
+              className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/30 rounded-xl"
+            />
+          </div>
+          <div>
             <label className="font-bold text-slate-700 block mb-1">Support Email</label>
             <input
               type="text"
@@ -1014,6 +1097,8 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-xl"
             />
           </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="font-bold text-slate-700 block mb-1">
               Footer Copyright (4-Click Admin Trigger)
@@ -1025,8 +1110,6 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
               className="w-full px-3 py-2 border border-slate-300 rounded-xl"
             />
           </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="font-bold text-slate-700 block mb-1">Warehouse Address</label>
             <input
@@ -1108,6 +1191,7 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
  * ========================= */
 interface AdminCustomersTabProps {
   visitedCustomers: VisitedCustomer[];
+  deletedCustomers?: string[];
   orders: OrderRecord[];
   products: Product[];
   onDeleteCustomer: (customerKey: string) => void;
@@ -1117,13 +1201,18 @@ interface AdminCustomersTabProps {
 
 export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   visitedCustomers,
+  deletedCustomers = [],
   orders,
   products,
   onDeleteCustomer,
   onJumpToReviews,
   onToast,
 }) => {
-  // Merge visited customers + ordered customers cleanly
+  const deletedSet = new Set(
+    (deletedCustomers || []).map((k) => String(k || '').trim()).filter(Boolean)
+  );
+
+  // Merge visited customers + ordered customers cleanly, hiding any deleted customers
   const customerMap = new Map<
     string,
     {
@@ -1141,6 +1230,13 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   visitedCustomers.forEach((v) => {
     const key = v.phone || v.visitorId || v.name;
     if (!key) return;
+    if (
+      deletedSet.has(String(key).trim()) ||
+      (v.phone && deletedSet.has(String(v.phone).trim())) ||
+      (v.visitorId && deletedSet.has(String(v.visitorId).trim()))
+    ) {
+      return;
+    }
     customerMap.set(key, {
       key,
       name: v.name || 'Visitor',
@@ -1156,6 +1252,13 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   orders.forEach((o) => {
     const key = o.customer_phone || o.customer_name;
     if (!key) return;
+    if (
+      deletedSet.has(String(key).trim()) ||
+      (o.customer_phone && deletedSet.has(String(o.customer_phone).trim())) ||
+      (o.customer_name && deletedSet.has(String(o.customer_name).trim()))
+    ) {
+      return;
+    }
     const existing = customerMap.get(key) || {
       key,
       name: o.customer_name,
@@ -1215,8 +1318,64 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
     onToast(`Downloaded ${customerList.length} customer records`, 'success');
   };
 
+  const [broadcastMsg, setBroadcastMsg] = useState(
+    '🔥 Namaste! ZIVOKAM par naye ₹9 & ₹29 Loot Deals aur Wholesale Offers live hain! Abhi store visit karein aur Code ZIVOKAM10 se extra discount paayein 🛍️'
+  );
+
+  const phoneNumbers = Array.from(
+    new Set(
+      customerList
+        .map((c) => String(c.phone || '').replace(/\D/g, '').slice(-10))
+        .filter((p) => p.length === 10)
+    )
+  );
+
+  const handleCopyBroadcastNumbers = async () => {
+    if (!phoneNumbers.length) {
+      onToast('No 10-digit customer mobile numbers yet', 'error');
+      return;
+    }
+    const ok = await copyTextToClipboard(phoneNumbers.map((p) => `+91${p}`).join(', '));
+    onToast(
+      ok
+        ? `Copied ${phoneNumbers.length} customer mobile numbers for WhatsApp Broadcast!`
+        : 'Copy failed — download CSV instead',
+      ok ? 'success' : 'error'
+    );
+  };
+
   return (
     <div className="space-y-5">
+      {/* Built-in WhatsApp Broadcast & Repeat Order Sender */}
+      <div className="bg-emerald-50/70 p-5 rounded-2xl border border-emerald-200 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-extrabold text-emerald-950 flex items-center gap-1.5">
+              <MessageCircle className="w-4 h-4 text-emerald-700" />
+              <span>WhatsApp Broadcast &amp; Repeat-Order Offer Sender ({phoneNumbers.length} Numbers)</span>
+            </h3>
+            <p className="text-[11px] text-emerald-800 mt-0.5">
+              Apna offer message yahan likhein, phone numbers copy karein (WhatsApp Broadcast list ke liye), ya niche kisi bhi customer ko 1-click mein Offer bhejein!
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleCopyBroadcastNumbers}
+            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold inline-flex items-center gap-1.5 shrink-0"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copy All Numbers ({phoneNumbers.length})</span>
+          </button>
+        </div>
+        <textarea
+          rows={2}
+          value={broadcastMsg}
+          onChange={(e) => setBroadcastMsg(e.target.value)}
+          placeholder="Write your WhatsApp offer or deal message..."
+          className="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-xs outline-none focus:border-emerald-600"
+        />
+      </div>
+
       <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -1241,34 +1400,50 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
           <p className="text-xs text-slate-500">No customers logged in or visited yet.</p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-            {customerList.map((c) => (
-              <div
-                key={c.key}
-                className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold text-slate-900 truncate">
-                    {c.name}{' '}
-                    {c.phone && <span className="text-slate-500 font-medium">(+91 {c.phone})</span>}
-                  </p>
-                  <p className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
-                    Orders: <strong>{c.orderCount}</strong> · Spent:{' '}
-                    <strong>₹{c.totalSpent}</strong> · Visits: <strong>{c.visitCount}</strong>
-                  </p>
-                  <p className="text-[10px] text-slate-400 mt-0.5">
-                    {c.orderCount === 0 ? 'New Customer Offer Eligible' : 'Ordered Customer'} ·{' '}
-                    {formatDateTimeIN(c.lastSeen)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteCustomer(c.key)}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px] shrink-0"
+            {customerList.map((c) => {
+              const cleanPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+              return (
+                <div
+                  key={c.key}
+                  className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3"
                 >
-                  Delete
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 truncate">
+                      {c.name}{' '}
+                      {c.phone && <span className="text-slate-500 font-medium">(+91 {c.phone})</span>}
+                    </p>
+                    <p className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
+                      Orders: <strong>{c.orderCount}</strong> · Spent:{' '}
+                      <strong>₹{c.totalSpent}</strong> · Visits: <strong>{c.visitCount}</strong>
+                    </p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      {c.orderCount === 0 ? 'New Customer Offer Eligible' : 'Ordered Customer'} ·{' '}
+                      {formatDateTimeIN(c.lastSeen)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {cleanPhone.length === 10 && (
+                      <a
+                        href={`https://wa.me/91${cleanPhone}?text=${encodeURIComponent(broadcastMsg)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[11px] inline-flex items-center gap-1"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Send Offer</span>
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomer(c.key)}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold text-[11px]"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

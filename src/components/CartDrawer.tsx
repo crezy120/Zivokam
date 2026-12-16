@@ -109,10 +109,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   ) {
     discount = Number(appliedCoupon.discount || 0);
   }
-  const total = Math.max(0, subtotal + shipping - discount);
+  const configuredCodFee = Math.max(0, Number(settings.codExtraFee ?? 29));
+  const codFee = paymentMode === 'COD' && subtotal > 0 ? configuredCodFee : 0;
+  const total = Math.max(0, subtotal + shipping + codFee - discount);
 
-  const rawCodMin = Number(settings.codMinAmount ?? 299);
-  const codMin = Number.isFinite(rawCodMin) ? Math.max(0, rawCodMin) : 299;
+  const rawCodMin = Number(settings.codMinAmount ?? 0);
+  const codMin =
+    settings.codUnlockAll !== false
+      ? 0
+      : Number.isFinite(rawCodMin)
+      ? Math.max(0, rawCodMin)
+      : 0;
   const codEligible = subtotal > 0 && subtotal >= codMin;
 
   const cartQtyByProdId = new Map<string, number>();
@@ -382,7 +389,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         utrRef: 'COD',
         fullAddress,
         subtotal,
-        shipping,
+        shipping: shipping + codFee,
         discount,
         total,
       });
@@ -878,6 +885,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       {t.addMoreForFreeDelivery(freeAbove - subtotal)}
                     </p>
                   )}
+                  {codFee > 0 && (
+                    <div className="flex justify-between text-amber-800 font-semibold">
+                      <span>{t.codHandlingFee}</span>
+                      <span>+₹{codFee}</span>
+                    </div>
+                  )}
                   {discount > 0 && (
                     <div className="flex justify-between text-emerald-700 font-semibold">
                       <span>{t.couponDiscount}</span>
@@ -917,7 +930,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <span>{t.upiQrPayment}</span>
                         </span>
                         <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
-                          UPI · Cards · NetBanking
+                          {configuredCodFee > 0
+                            ? t.saveOnOnlineBadge(configuredCodFee)
+                            : 'UPI · Cards · NetBanking'}
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-600 leading-snug">{t.upiQrHint}</p>
@@ -957,19 +972,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       className="mt-1"
                     />
                     <div className="flex-1">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <span className="text-xs font-bold text-slate-900">{t.codLabel}</span>
-                        <span
-                          className={`text-[11px] font-semibold ${
-                            codEligible ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {codEligible ? t.unlocked : `${t.minPrefix} ₹${codMin}`}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {configuredCodFee > 0 && codEligible && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 text-[10px] font-extrabold tabular-nums">
+                              {t.codExtraFeeBadge(configuredCodFee)}
+                            </span>
+                          )}
+                          <span
+                            className={`text-[11px] font-semibold ${
+                              codEligible ? 'text-emerald-700' : 'text-amber-700'
+                            }`}
+                          >
+                            {codEligible ? t.unlocked : `${t.minPrefix} ₹${codMin}`}
+                          </span>
+                        </div>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         {codEligible
-                          ? t.codEligibleText(subtotal, codMin)
+                          ? t.codEligibleText(subtotal, codMin, configuredCodFee)
                           : t.codIneligibleText(codMin - subtotal)}
                       </p>
                     </div>

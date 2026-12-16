@@ -2,11 +2,19 @@ import {
   CancelCutoffStage,
   CartItem,
   LifecycleConfig,
+  MarketplaceConfig,
   OrderRecord,
   Product,
   ProductColorVariant,
   ReturnRequest,
+  SellerAccount,
+  SellerHelpTicket,
+  SellerLedgerEntry,
+  SellerOrderFulfillment,
+  SellerOrderFulfillmentMap,
   StructuredAddress,
+  SupportTicket,
+  TicketChatMessage,
 } from '../types/store';
 
 export const STORAGE_KEYS = {
@@ -27,6 +35,14 @@ export const STORAGE_KEYS = {
   PRODUCT_VARIANTS: 'zivora_product_variants_v1',
   SAVED_ADDRESSES: 'zivora_customer_addresses_v1',
   STOCK_NOTIFY_REQUESTS: 'zivora_stock_notify_v1',
+  MARKETPLACE_CONFIG: 'zivora_marketplace_cfg_v1',
+  SELLERS: 'zivora_sellers_v1',
+  SELLER_SESSION: 'zivora_seller_session_v1',
+  PRODUCT_SELLER_META: 'zivora_product_seller_meta_v1',
+  CATEGORY_REQUESTS: 'zivora_seller_cat_reqs_v1',
+  SELLER_FULFILLMENTS: 'zivora_seller_fulfillments_v1',
+  SELLER_LEDGER: 'zivora_seller_ledger_v1',
+  SELLER_HELP_TICKETS: 'zivora_seller_help_tickets_v1',
   SB_URL: 'zivora_sb_url',
   SB_KEY: 'zivora_sb_key',
 } as const;
@@ -860,4 +876,354 @@ export function normalizeColorVariants(raw: unknown): ProductColorVariant[] {
     });
   });
   return out;
+}
+
+export interface SellerPayoutBreakdown {
+  sellingPrice: number;
+  commissionPct: number;
+  commissionAmount: number;
+  shippingDeduction: number;
+  totalDeductions: number;
+  netPayout: number;
+}
+
+export function calculateSellerPayoutBreakdown(
+  sellingPrice: number,
+  commissionPct: number,
+  minCommissionRs: number,
+  shippingDeduction: number
+): SellerPayoutBreakdown {
+  const price = Math.max(0, Math.round(Number(sellingPrice) || 0));
+  const pct = Math.max(0, Number(commissionPct) || 0);
+  const minComm = Math.max(0, Math.round(Number(minCommissionRs) || 0));
+  const ship = price > 0 ? Math.max(0, Math.round(Number(shippingDeduction) || 0)) : 0;
+  const rawComm = Math.round((price * pct) / 100);
+  const commissionAmount = price > 0 ? Math.max(minComm, rawComm) : 0;
+  const totalDeductions = commissionAmount + ship;
+  const netPayout = price - totalDeductions;
+  return {
+    sellingPrice: price,
+    commissionPct: pct,
+    commissionAmount,
+    shippingDeduction: ship,
+    totalDeductions,
+    netPayout,
+  };
+}
+
+export function getFulfillmentKey(orderId: string, sellerId: string): string {
+  return `${String(orderId).trim()}__${String(sellerId).trim()}`;
+}
+
+export function getEffectiveSellerCommissionPct(
+  seller: Pick<SellerAccount, 'customCommissionPct'>,
+  config: MarketplaceConfig
+): number {
+  if (
+    seller.customCommissionPct !== undefined &&
+    seller.customCommissionPct !== null &&
+    Number.isFinite(Number(seller.customCommissionPct))
+  ) {
+    return Math.max(0, Number(seller.customCommissionPct));
+  }
+  return Math.max(0, Number(config.defaultCommissionPct) || 0);
+}
+
+export function getSellerItemsInOrder(
+  order: OrderRecord,
+  sellerId: string,
+  products: Product[]
+): CartItem[] {
+  const prodSellerMap = new Map<string, string>();
+  products.forEach((p) => {
+    if (p.sellerId) prodSellerMap.set(String(p.id), String(p.sellerId));
+  });
+  return (order.items || []).filter((item) => {
+    const itemSeller = item.sellerId || prodSellerMap.get(String(item.id));
+    return String(itemSeller || '') === String(sellerId);
+  });
+}
+
+export function getOrderSellers(
+  order: OrderRecord,
+  products: Product[],
+  sellers: SellerAccount[]
+): Array<{
+  sellerId: string;
+  sellerShopName: string;
+  seller?: SellerAccount;
+  items: CartItem[];
+  grossAmount: number;
+  totalWeightGrams: number;
+}> {
+  const prodMap = new Map(products.map((p) => [String(p.id), p]));
+  const sellerMap = new Map(sellers.map((s) => [String(s.id), s]));
+  const grouped = new Map<
+    string,
+    {
+      sellerId: string;
+      sellerShopName: string;
+      seller?: SellerAccount;
+      items: CartItem[];
+      grossAmount: number;
+      totalWeightGrams: number;
+    }
+  >();
+
+  (order.items || []).forEach((item) => {
+    const prod = prodMap.get(String(item.id));
+    const sid = item.sellerId || prod?.sellerId;
+    if (!sid) return;
+    const sellerObj = sellerMap.get(String(sid));
+    const shopName = item.sellerShopName || sellerObj?.shopName || prod?.sellerShopName || 'Seller';
+    const qty = Math.max(1, Number(item.qty) || 1);
+    const gross = Number(item.price || 0) * qty;
+    const w = (Number(item.weightGrams || prod?.weightGrams || 250) || 250) * qty;
+
+    const existing = grouped.get(sid);
+    if (existing) {
+      existing.items.push(item);
+      existing.grossAmount += gross;
+      existing.totalWeightGrams += w;
+    } else {
+      grouped.set(sid, {
+        sellerId: sid,
+        sellerShopName: shopName,
+        seller: sellerObj,
+        items: [item],
+        grossAmount: gross,
+        totalWeightGrams: w,
+      });
+    }
+  });
+
+  return Array.from(grouped.values());
+}
+
+export interface SellerWalletOrderRow {
+  order: OrderRecord;
+  items: CartItem[];
+  grossAmount: number;
+  netPayout: number;
+  fulfillment?: SellerOrderFulfillment;
+  stage: 'in_transit' | 'on_hold' | 'available' | 'settled' | 'rto' | 'cancelled';
+  holdReleaseAt?: string;
+}
+
+export interface SellerWalletSummary {
+  commissionPct: number;
+  inTransitAmount: number;
+  onHoldAmount: number;
+  grossAvailableBeforeRto: number;
+  rtoDueAmount: number;
+  unpaidRtoCount: number;
+  autoRecoverableRto: number;
+  netPayableBalance: number; // Positive = Admin owes seller; Negative = Seller owes ZIVOKAM (RTO due)
+  totalSettledAmount: number;
+  orderRows: SellerWalletOrderRow[];
+}
+
+export function computeSellerWalletSummary(
+  seller: SellerAccount,
+  orders: OrderRecord[],
+  products: Product[],
+  fulfillments: SellerOrderFulfillmentMap,
+  ledger: SellerLedgerEntry[],
+  config: MarketplaceConfig
+): SellerWalletSummary {
+  const commissionPct = getEffectiveSellerCommissionPct(seller, config);
+  const nowMs = Date.now();
+  const returnDays = Math.max(0, Number(config.returnWindowDays ?? 7));
+
+  let inTransitAmount = 0;
+  let onHoldAmount = 0;
+  let grossAvailableBeforeRto = 0;
+  let rtoDueAmount = 0;
+  let unpaidRtoCount = 0;
+  let totalSettledFromOrders = 0;
+  const orderRows: SellerWalletOrderRow[] = [];
+
+  orders.forEach((order) => {
+    const sItems = getSellerItemsInOrder(order, seller.id, products);
+    if (!sItems.length) return;
+
+    const grossAmount = sItems.reduce(
+      (sum, it) => sum + Number(it.price || 0) * Number(it.qty || 1),
+      0
+    );
+    // Calculate commission on total seller gross for this order + single order shipping deduction
+    const breakdown = calculateSellerPayoutBreakdown(
+      grossAmount,
+      commissionPct,
+      config.minCommissionRs,
+      config.defaultShippingDeduction
+    );
+    const netPayout = Math.max(0, breakdown.netPayout);
+    const fKey = getFulfillmentKey(order.id, seller.id);
+    const ful = fulfillments[fKey];
+
+    if (ful?.rtoMarked) {
+      if (!ful.rtoCleared) {
+        const charge = Math.max(0, Number(ful.rtoCharge || config.defaultRtoCharge));
+        rtoDueAmount += charge;
+        unpaidRtoCount += 1;
+      }
+      orderRows.push({
+        order,
+        items: sItems,
+        grossAmount,
+        netPayout,
+        fulfillment: ful,
+        stage: 'rto',
+      });
+      return;
+    }
+
+    if (order.status === 'Cancelled' || order.status === 'Return Approved') {
+      orderRows.push({
+        order,
+        items: sItems,
+        grossAmount,
+        netPayout: 0,
+        fulfillment: ful,
+        stage: 'cancelled',
+      });
+      return;
+    }
+
+    if (ful?.settled) {
+      totalSettledFromOrders += Number(ful.settledAmount ?? netPayout);
+      orderRows.push({
+        order,
+        items: sItems,
+        grossAmount,
+        netPayout,
+        fulfillment: ful,
+        stage: 'settled',
+      });
+      return;
+    }
+
+    if (order.status === 'Delivered') {
+      const deliveredRef = order.delivered_at || order.updated_at || order.created_at;
+      const deliveredMs = new Date(deliveredRef).getTime();
+      const holdReleaseMs = Number.isNaN(deliveredMs)
+        ? nowMs
+        : deliveredMs + returnDays * 24 * 60 * 60 * 1000;
+      const holdReleaseAt = new Date(holdReleaseMs).toISOString();
+
+      if (returnDays > 0 && nowMs < holdReleaseMs) {
+        onHoldAmount += netPayout;
+        orderRows.push({
+          order,
+          items: sItems,
+          grossAmount,
+          netPayout,
+          fulfillment: ful,
+          stage: 'on_hold',
+          holdReleaseAt,
+        });
+      } else {
+        grossAvailableBeforeRto += netPayout;
+        orderRows.push({
+          order,
+          items: sItems,
+          grossAmount,
+          netPayout,
+          fulfillment: ful,
+          stage: 'available',
+          holdReleaseAt,
+        });
+      }
+      return;
+    }
+
+    // Pending / Confirmed / Shipped / Return Requested
+    inTransitAmount += netPayout;
+    orderRows.push({
+      order,
+      items: sItems,
+      grossAmount,
+      netPayout,
+      fulfillment: ful,
+      stage: 'in_transit',
+    });
+  });
+
+  // Factor manual adjustments from ledger (if any)
+  const sellerManualAdj = ledger
+    .filter((e) => e.sellerId === seller.id && e.type === 'manual_adjustment')
+    .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  const settledFromLedger = ledger
+    .filter((e) => e.sellerId === seller.id && e.type === 'order_settled')
+    .reduce((sum, e) => sum + Math.abs(Number(e.amount || 0)), 0);
+
+  const autoRecoverableRto = Math.min(grossAvailableBeforeRto, rtoDueAmount);
+  const netPayableBalance = Math.round(grossAvailableBeforeRto - rtoDueAmount + sellerManualAdj);
+
+  return {
+    commissionPct,
+    inTransitAmount,
+    onHoldAmount,
+    grossAvailableBeforeRto,
+    rtoDueAmount,
+    unpaidRtoCount,
+    autoRecoverableRto,
+    netPayableBalance,
+    totalSettledAmount: Math.max(totalSettledFromOrders, settledFromLedger),
+    orderRows,
+  };
+}
+
+export function getSellerTicketThread(ticket: SellerHelpTicket): TicketChatMessage[] {
+  if (ticket.messages && ticket.messages.length > 0) {
+    return ticket.messages;
+  }
+  const thread: TicketChatMessage[] = [];
+  if (ticket.message?.trim()) {
+    thread.push({
+      id: `${ticket.id}-init`,
+      sender: 'seller',
+      senderName: ticket.sellerShopName || 'Seller',
+      text: ticket.message,
+      createdAt: ticket.createdAt,
+    });
+  }
+  if (ticket.adminReply?.trim()) {
+    thread.push({
+      id: `${ticket.id}-rep`,
+      sender: 'admin',
+      senderName: 'ZIVOKAM Support',
+      text: ticket.adminReply,
+      createdAt: ticket.repliedAt || ticket.createdAt,
+    });
+  }
+  return thread;
+}
+
+export function getCustomerTicketThread(ticket: SupportTicket): TicketChatMessage[] {
+  if (ticket.messages && ticket.messages.length > 0) {
+    return ticket.messages;
+  }
+  const thread: TicketChatMessage[] = [];
+  if (ticket.message?.trim()) {
+    thread.push({
+      id: `${ticket.id}-init`,
+      sender: 'customer',
+      senderName: ticket.customerName || 'Customer',
+      text: ticket.message,
+      createdAt: ticket.createdAt,
+    });
+  }
+  if (ticket.adminReply?.trim()) {
+    thread.push({
+      id: `${ticket.id}-rep`,
+      sender: 'admin',
+      senderName: 'ZIVOKAM Support',
+      text: ticket.adminReply,
+      createdAt: ticket.repliedAt || ticket.createdAt,
+    });
+  }
+  return thread;
 }

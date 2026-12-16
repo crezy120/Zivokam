@@ -206,7 +206,12 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
     doc.setTextColor(51, 65, 85);
     doc.text(`Subtotal: Rs. ${order.subtotal}`, totRight, y, { align: 'right' });
     y += 16;
-    doc.text(`Shipping: Rs. ${order.shipping}`, totRight, y, { align: 'right' });
+    doc.text(
+      `${order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}: Rs. ${order.shipping}`,
+      totRight,
+      y,
+      { align: 'right' }
+    );
     y += 16;
     if (order.discount > 0) {
       doc.setTextColor(4, 120, 87);
@@ -360,7 +365,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
               Subtotal: <strong>₹{order.subtotal}</strong>
             </p>
             <p>
-              Shipping: <strong>₹{order.shipping}</strong>
+              {order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}:{' '}
+              <strong>₹{order.shipping}</strong>
             </p>
             {order.discount > 0 && (
               <p className="text-emerald-700">

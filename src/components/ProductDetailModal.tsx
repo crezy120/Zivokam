@@ -37,6 +37,7 @@ interface ProductDetailModalProps {
   notifyCount?: number;
   onRequestNotify?: (product: Product) => void;
   onSelectProduct?: (product: Product) => void;
+  onFilterBySeller?: (sellerId: string) => void;
   onClose: () => void;
   onAddToCart: (
     productId: string,
@@ -64,6 +65,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   notifyCount = 0,
   onRequestNotify,
   onSelectProduct,
+  onFilterBySeller,
   onClose,
   onAddToCart,
   onSubmitReview,
@@ -379,6 +381,29 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 leading-snug">
                   {product.title}
                 </h2>
+                {product.sellerId && product.sellerShopName && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                    <span>{lang === 'hi' ? 'विक्रेता:' : 'Sold by:'}</span>
+                    {onFilterBySeller ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onFilterBySeller(product.sellerId!);
+                          onClose();
+                        }}
+                        className="font-bold text-brand hover:underline"
+                      >
+                        {product.sellerShopName}
+                      </button>
+                    ) : (
+                      <strong className="text-slate-900">{product.sellerShopName}</strong>
+                    )}
+                    <span className="text-slate-300">·</span>
+                    <span className="text-emerald-700 font-semibold">
+                      {lang === 'hi' ? 'ZIVOKAM सत्यापित डिलीवरी' : 'ZIVOKAM Fulfilled Delivery'}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-baseline gap-2.5 pb-3 border-b border-slate-100 tabular-nums">
                   <span className="text-2xl sm:text-3xl font-extrabold text-brand">
@@ -551,7 +576,8 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </h3>
                   <p className="text-xs text-amber-900 leading-relaxed">{policyText}</p>
                   <p className="text-[11px] font-medium text-amber-950 pt-1 border-t border-amber-200/80">
-                    {settings.shippingPolicy} · {t.codAvailableOn(settings.codMinAmount)}
+                    {settings.shippingPolicy} ·{' '}
+                    {t.codAvailableOn(settings.codUnlockAll !== false ? 0 : settings.codMinAmount)}
                   </p>
                 </div>
               </div>
