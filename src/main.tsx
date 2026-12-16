@@ -1,18 +1,19 @@
 import {createRoot} from 'react-dom/client';
-import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({
-    immediate: true,
-    onRegisteredSW(_swUrl, registration) {
-      if (registration) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker
+      .register('/sw.js', {scope: '/'})
+      .then((registration) => {
         setInterval(() => {
           void registration.update();
         }, 60 * 1000 * 15);
-      }
-    },
+      })
+      .catch(() => {
+        // Ignore registration error inside restricted iframe previews
+      });
   });
 }
 
