@@ -108,6 +108,7 @@ import { SellerPortalModal } from './components/SellerPortalModal';
 import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
 import { initMetaPixel, trackMetaEvent } from './utils/metaPixel';
 import { RichHighlightText } from './utils/richText';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 type PriceFilterKey = 'ALL' | 'T1' | 'T2' | 'T3' | 'T4' | 'WHOLESALE';
 type SortOption = 'featured' | 'low-high' | 'high-low';
@@ -4458,6 +4459,12 @@ export default function App() {
               </span>
             )}
 
+            <PWAInstallButton
+              storeName={displaySettings.storeName}
+              variant="header"
+              lang={lang}
+            />
+
             <button
               type="button"
               onClick={() => {
@@ -5380,6 +5387,13 @@ export default function App() {
                 <span>Become a Seller on {displaySettings.storeName}</span>
               </button>
             )}
+            <div className="pt-1">
+              <PWAInstallButton
+                storeName={displaySettings.storeName}
+                variant="footer"
+                lang={lang}
+              />
+            </div>
           </div>
           <div className="space-y-2.5">
             <h4 className="font-bold text-white uppercase tracking-wider text-[11px]">
@@ -5784,6 +5798,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <OfflineIndicator />
     </div>
   );
 }
