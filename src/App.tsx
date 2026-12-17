@@ -5341,7 +5341,9 @@ export default function App() {
 
         {/* Hero Banner */}
         <section
-          className="relative overflow-hidden rounded-3xl text-white shadow-xl border border-slate-800"
+          className={`relative overflow-hidden rounded-3xl text-white shadow-xl border border-slate-800 ${
+            displaySettings.heroBgImg?.trim() ? 'min-h-[340px] lg:min-h-[410px] flex items-center' : ''
+          }`}
           style={{
             backgroundColor: displaySettings.heroBgColor || '#0f172a',
             backgroundImage: displaySettings.heroBgImg?.trim()
@@ -5356,7 +5358,7 @@ export default function App() {
                 alt={displaySettings.storeName}
                 className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-900/70 to-slate-950/50 pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/55 to-slate-950/15 pointer-events-none" />
             </>
           ) : (
             <div
@@ -5367,7 +5369,7 @@ export default function App() {
               }}
             />
           )}
-          <div className="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-10">
+          <div className="relative z-10 w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-center p-6 sm:p-10">
             <div className={`${displaySettings.heroImg ? 'lg:col-span-7' : 'lg:col-span-12'} space-y-4`}>
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-bold">
                 <Sparkles className="w-3.5 h-3.5" />
