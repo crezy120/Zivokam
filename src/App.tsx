@@ -5344,9 +5344,7 @@ export default function App() {
         <section
           className={`relative overflow-hidden rounded-2xl sm:rounded-3xl text-white shadow-xl border border-slate-800 ${
             displaySettings.heroBgImg?.trim()
-              ? `flex items-center lg:min-h-[410px] ${
-                  heroBgRatio < 2.0 ? 'min-h-[180px] sm:min-h-[290px]' : ''
-                }`
+              ? `flex items-center min-h-[182px] sm:min-h-[300px] lg:min-h-[410px]`
               : ''
           }`}
           style={{
@@ -5372,7 +5370,7 @@ export default function App() {
                     : 'object-cover object-center'
                 }`}
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/45 to-slate-950/5 pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/60 to-transparent pointer-events-none" />
             </>
           ) : (
             <div
@@ -5386,7 +5384,7 @@ export default function App() {
           <div
             className={`relative z-10 w-full grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-6 items-center ${
               displaySettings.heroBgImg?.trim()
-                ? 'p-2 sm:p-8 lg:p-10'
+                ? 'p-2.5 sm:p-8 lg:p-10'
                 : 'p-4 sm:p-8 lg:p-10'
             }`}
           >
@@ -5395,21 +5393,21 @@ export default function App() {
                 displaySettings.heroImg
                   ? 'lg:col-span-7 space-y-2 sm:space-y-4'
                   : displaySettings.heroBgImg?.trim()
-                  ? 'w-[47%] sm:w-[55%] lg:w-full lg:max-w-2xl lg:col-span-12 space-y-1 sm:space-y-3.5 lg:space-y-4'
+                  ? 'w-[52%] sm:w-[56%] lg:w-full lg:max-w-2xl lg:col-span-12 space-y-1.5 sm:space-y-3.5 lg:space-y-4'
                   : 'lg:col-span-12 space-y-3 sm:space-y-4'
               }`}
             >
               <span
-                className={`inline-flex items-center gap-1 sm:gap-1.5 rounded sm:rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 font-bold leading-none max-w-full ${
+                className={`inline-flex items-center gap-1 sm:gap-1.5 rounded-md sm:rounded-lg bg-amber-400/15 border border-amber-400/30 text-amber-300 font-bold leading-none max-w-full ${
                   displaySettings.heroBgImg?.trim()
-                    ? 'px-1 py-[2px] sm:px-3 sm:py-1 text-[6.5px] sm:text-xs'
+                    ? 'px-1.5 py-0.5 sm:px-3 sm:py-1 text-[8px] sm:text-xs'
                     : 'px-3 py-1 text-xs'
                 }`}
               >
                 <Sparkles
                   className={
                     displaySettings.heroBgImg?.trim()
-                      ? 'w-2 h-2 sm:w-3.5 sm:h-3.5 shrink-0'
+                      ? 'w-2.5 h-2.5 sm:w-3.5 sm:h-3.5 shrink-0'
                       : 'w-3.5 h-3.5 shrink-0'
                   }
                 />
@@ -5418,7 +5416,7 @@ export default function App() {
               <h1
                 className={`font-extrabold tracking-tight ${
                   displaySettings.heroBgImg?.trim()
-                    ? 'text-[10px] sm:text-3xl lg:text-5xl leading-[1.14] sm:leading-tight'
+                    ? 'text-[14px] sm:text-3xl lg:text-5xl leading-[1.18] sm:leading-tight'
                     : 'text-2xl sm:text-4xl lg:text-5xl leading-tight'
                 }`}
               >
@@ -5427,7 +5425,7 @@ export default function App() {
               <p
                 className={`text-slate-300 max-w-xl ${
                   displaySettings.heroBgImg?.trim()
-                    ? 'text-[7px] sm:text-sm lg:text-base leading-[1.2] sm:leading-relaxed line-clamp-2 sm:line-clamp-none'
+                    ? 'hidden sm:block text-sm lg:text-base leading-relaxed'
                     : 'text-sm sm:text-base leading-relaxed'
                 }`}
               >
@@ -5435,10 +5433,10 @@ export default function App() {
               </p>
 
               <div
-                className={`flex items-center ${
+                className={`flex flex-wrap items-center ${
                   displaySettings.heroBgImg?.trim()
-                    ? 'flex-nowrap sm:flex-wrap gap-1 sm:gap-3 pt-0.5 sm:pt-1 max-w-full'
-                    : 'flex-wrap gap-2 sm:gap-3 pt-1'
+                    ? 'gap-1 sm:gap-3 pt-0.5 sm:pt-1 max-w-full'
+                    : 'gap-2 sm:gap-3 pt-1'
                 }`}
               >
                 <button
@@ -5447,28 +5445,28 @@ export default function App() {
                     setPriceFilter('T3');
                     document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
                   }}
-                  className={`rounded sm:rounded-xl bg-brand text-white font-bold shadow-lg transition flex items-center whitespace-nowrap ${
+                  className={`rounded-md sm:rounded-xl bg-brand text-white font-bold shadow-lg transition flex items-center whitespace-nowrap ${
                     displaySettings.heroBgImg?.trim()
-                      ? 'px-1.5 py-[2.5px] sm:px-5 sm:py-3 text-[5.8px] sm:text-sm leading-none gap-0.5 sm:gap-2 min-w-0 shrink'
-                      : 'px-3 py-1.5 sm:px-5 sm:py-3 text-[11px] sm:text-sm gap-1.5 sm:gap-2'
+                      ? 'px-2 py-1 sm:px-5 sm:py-3 text-[9px] sm:text-sm leading-none gap-1 sm:gap-2'
+                      : 'px-3.5 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm gap-1.5 sm:gap-2'
                   }`}
                 >
                   <Flame
                     className={
                       displaySettings.heroBgImg?.trim()
-                        ? 'w-2 h-2 sm:w-4 sm:h-4 shrink-0'
+                        ? 'w-2.5 h-2.5 sm:w-4 sm:h-4 shrink-0'
                         : 'w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0'
                     }
                   />
-                  <span className="truncate">{displaySettings.heroCta}</span>
+                  <span>{displaySettings.heroCta}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setPolicyModalOpen(true)}
-                  className={`rounded sm:rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold transition whitespace-nowrap ${
+                  className={`rounded-md sm:rounded-xl bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold transition whitespace-nowrap ${
                     displaySettings.heroBgImg?.trim()
-                      ? 'px-1.5 py-[2.5px] sm:px-5 sm:py-3 text-[5.8px] sm:text-sm leading-none min-w-0 shrink truncate'
-                      : 'px-3 py-1.5 sm:px-5 sm:py-3 text-[11px] sm:text-sm'
+                      ? 'px-2 py-1 sm:px-5 sm:py-3 text-[9px] sm:text-sm leading-none'
+                      : 'px-3.5 py-2 sm:px-5 sm:py-3 text-xs sm:text-sm'
                   }`}
                 >
                   {t.returnShippingPolicyBtn}
@@ -5478,45 +5476,45 @@ export default function App() {
               <div
                 className={`flex flex-wrap items-center border-t border-white/10 ${
                   displaySettings.heroBgImg?.trim()
-                    ? 'gap-x-1.5 gap-y-0.5 sm:gap-6 pt-1 sm:pt-4 text-[6px] sm:text-xs'
+                    ? 'gap-x-1.5 gap-y-0.5 sm:gap-6 pt-1 sm:pt-4 text-[7.5px] sm:text-xs'
                     : 'gap-6 pt-4 text-xs'
                 }`}
               >
                 {displaySettings.trust2?.trim() && (
-                  <div className="flex items-center gap-0.5 sm:gap-2 text-slate-300">
+                  <div className="flex items-center gap-1 sm:gap-2 text-slate-300">
                     <Truck
                       className={`text-emerald-400 shrink-0 ${
-                        displaySettings.heroBgImg?.trim() ? 'w-2 h-2 sm:w-4 sm:h-4' : 'w-4 h-4'
+                        displaySettings.heroBgImg?.trim() ? 'w-2.5 h-2.5 sm:w-4 sm:h-4' : 'w-4 h-4'
                       }`}
                     />
                     <span>{displaySettings.trust2}</span>
                   </div>
                 )}
                 {displaySettings.trust3?.trim() && (
-                  <div className="flex items-center gap-0.5 sm:gap-2 text-slate-300">
+                  <div className="flex items-center gap-1 sm:gap-2 text-slate-300">
                     <ShieldCheck
                       className={`text-sky-400 shrink-0 ${
-                        displaySettings.heroBgImg?.trim() ? 'w-2 h-2 sm:w-4 sm:h-4' : 'w-4 h-4'
+                        displaySettings.heroBgImg?.trim() ? 'w-2.5 h-2.5 sm:w-4 sm:h-4' : 'w-4 h-4'
                       }`}
                     />
                     <span>{displaySettings.trust3}</span>
                   </div>
                 )}
                 {displaySettings.trust4?.trim() && (
-                  <div className="flex items-center gap-0.5 sm:gap-2 text-slate-300">
+                  <div className="flex items-center gap-1 sm:gap-2 text-slate-300">
                     <Tag
                       className={`text-amber-400 shrink-0 ${
-                        displaySettings.heroBgImg?.trim() ? 'w-2 h-2 sm:w-4 sm:h-4' : 'w-4 h-4'
+                        displaySettings.heroBgImg?.trim() ? 'w-2.5 h-2.5 sm:w-4 sm:h-4' : 'w-4 h-4'
                       }`}
                     />
                     <span>{displaySettings.trust4}</span>
                   </div>
                 )}
                 {displaySettings.trust5?.trim() && (
-                  <div className="flex items-center gap-0.5 sm:gap-2 text-slate-300">
+                  <div className="flex items-center gap-1 sm:gap-2 text-slate-300">
                     <RotateCcw
                       className={`text-rose-400 shrink-0 ${
-                        displaySettings.heroBgImg?.trim() ? 'w-2 h-2 sm:w-4 sm:h-4' : 'w-4 h-4'
+                        displaySettings.heroBgImg?.trim() ? 'w-2.5 h-2.5 sm:w-4 sm:h-4' : 'w-4 h-4'
                       }`}
                     />
                     <span>{displaySettings.trust5}</span>
