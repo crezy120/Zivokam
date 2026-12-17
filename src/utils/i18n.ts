@@ -416,6 +416,13 @@ export const UI_DICT = {
       `Pay online via Razorpay & save ₹${disc} extra using ${code}`,
     codPausedUpiCoupon: (code: string, disc: number) =>
       `${code} (₹${disc} OFF) works on Online Payment only — not valid on COD.`,
+    oncePerCustomerTag: '1x Per Number',
+    firstOrderOnlyTag: '1st Order Only',
+    couponUsedBadge: 'Used',
+    couponAlreadyUsedErr: (code: string) =>
+      `${code} has already been used on this mobile number. Limited to 1 use per customer.`,
+    couponFirstOrderOnlyErr: (code: string) =>
+      `${code} is valid only on a customer's first order — an earlier order already exists for this mobile number.`,
     itemsSubtotal: 'Items Subtotal',
     shippingCharge: 'Shipping Charge',
     free: 'FREE',
@@ -576,6 +583,16 @@ export const UI_DICT = {
     pdfDownloaded: 'PDF Downloaded!',
     downloadPdf: 'Download PDF',
     printInvoice: 'Print / Save PDF',
+    // Refer & Earn + Wallet
+    walletBalanceLabel: 'Shopping Wallet',
+    useWalletBalanceLabel: (avail: number) => `Use Wallet Balance (₹${avail} available)`,
+    walletDiscountLabel: 'Shopping Wallet Used',
+    referBannerTitle: (amt: number) => `Refer Friends & Earn ₹${amt} Shopping Wallet!`,
+    referBannerSub: (amt: number) =>
+      `Friend opens your link / installs app & gets up to ₹100 OFF (WELCOME20 + ZIVO50 + ONLINE30). When their 1st order is Delivered, ₹${amt} is added to your Wallet!`,
+    referNowBtn: 'Refer Now',
+    howItWorksBtn: 'How It Works?',
+    referModalTitle: (amt: number) => `Refer & Earn ₹${amt} Wallet`,
     // Toast messages
     langSwitchedToast: 'Language changed to English',
   },
@@ -741,6 +758,13 @@ export const UI_DICT = {
       `Razorpay से ऑनलाइन पेमेंट करें और ${code} से ₹${disc} अतिरिक्त बचाएं`,
     codPausedUpiCoupon: (code: string, disc: number) =>
       `${code} (₹${disc} छूट) केवल ऑनलाइन पेमेंट पर वैध है — COD पर लागू नहीं होगा।`,
+    oncePerCustomerTag: '1 बार प्रति नंबर',
+    firstOrderOnlyTag: 'सिर्फ पहले ऑर्डर पर',
+    couponUsedBadge: 'इस्तेमाल हो चुका',
+    couponAlreadyUsedErr: (code: string) =>
+      `आप इस मोबाइल नंबर से ${code} कूपन पहले ही इस्तेमाल कर चुके हैं — एक कस्टमर इसे सिर्फ 1 बार ही उपयोग कर सकता है।`,
+    couponFirstOrderOnlyErr: (code: string) =>
+      `${code} कूपन केवल नए कस्टमर के पहले ऑर्डर के लिए मान्य है — इस मोबाइल नंबर पर पहले से ऑर्डर मौजूद है।`,
     itemsSubtotal: 'प्रोडक्ट कुल मूल्य',
     shippingCharge: 'शिपिंग शुल्क',
     free: 'मुफ़्त',
@@ -901,6 +925,16 @@ export const UI_DICT = {
     pdfDownloaded: 'PDF डाउनलोड हो गया!',
     downloadPdf: 'PDF डाउनलोड करें',
     printInvoice: 'प्रिंट / PDF सेव करें',
+    // Refer & Earn + Wallet
+    walletBalanceLabel: 'शॉपिंग वॉलेट',
+    useWalletBalanceLabel: (avail: number) => `वॉलेट बैलेंस इस्तेमाल करें (उपलब्ध: ₹${avail})`,
+    walletDiscountLabel: 'शॉपिंग वॉलेट उपयोग',
+    referBannerTitle: (amt: number) => `दोस्त को रेफर करें और ₹${amt} शॉपिंग वॉलेट पाएं!`,
+    referBannerSub: (amt: number) =>
+      `दोस्त को लिंक भेजें — उन्हें पहले ऑर्डर पर WELCOME20 + ZIVO50 + ONLINE30 से ₹100 तक छूट मिलेगी, और उनका ऑर्डर डिलीवर होते ही आपके वॉलेट में ₹${amt} जुड़ जाएंगे!`,
+    referNowBtn: 'रेफर करें',
+    howItWorksBtn: 'कैसे काम करता है?',
+    referModalTitle: (amt: number) => `रेफर करें और ₹${amt} वॉलेट पाएं`,
     // Toast messages
     langSwitchedToast: 'भाषा हिन्दी में बदल दी गई है',
   },

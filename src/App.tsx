@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Flame,
+  Gift,
   Globe,
   Headphones,
   Info,
@@ -24,6 +25,7 @@ import {
   Tag,
   Truck,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -34,12 +36,14 @@ import {
   CustomerUser,
   LifecycleConfig,
   MarketplaceConfig,
+  OrderMetaMap,
   OrderRecord,
   OrderStatus,
   OrderTrackingMap,
   Product,
   ProductSellerMetaMap,
   ProductVariantsMap,
+  ReferralRecord,
   ReturnRequest,
   SavedCustomerAddress,
   SellerAccount,
@@ -55,6 +59,7 @@ import {
   SupportTicket,
   ToastItem,
   VisitedCustomer,
+  WalletBalanceMap,
 } from './types/store';
 import {
   DEFAULT_LIFECYCLE_CONFIG,
@@ -70,18 +75,25 @@ import {
   compressImageToBlob,
   compressProductPhotoToDataUrl,
   computeSellerWalletSummary,
+  decodePhoneFromReferralCode,
   deleteReturnProofFromVault,
+  DeviceGuardState,
   getCartItemKey,
   getCustomerTicketThread,
+  getDeviceGuardState,
   getFulfillmentKey,
   getOrderSellers,
   getSellerTicketThread,
+  hydrateDeviceGuardFromVault,
   isSameStructuredAddress,
   loadAllReturnProofsFromVault,
   loadJson,
+  lockDeviceForReferral,
   normalizeColorVariants,
   normalizeImageList,
+  normalizePhone10,
   parseFormattedAddress,
+  recordPhoneOnDevice,
   saveJson,
   saveReturnProofToVault,
   shareWithFriend,
@@ -103,6 +115,7 @@ import { CartDrawer } from './components/CartDrawer';
 import { PolicyModal, PolicyTabKey } from './components/PolicyModal';
 import { InvoiceModal } from './components/InvoiceModal';
 import { CustomerModal } from './components/CustomerModal';
+import { ReferEarnModal } from './components/ReferEarnModal';
 import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
 import { SellerPortalModal } from './components/SellerPortalModal';
 import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
@@ -301,7 +314,53 @@ export default function App() {
     const cachedSellerMeta = loadJson<ProductSellerMetaMap>(STORAGE_KEYS.PRODUCT_SELLER_META, {});
     return mergeMetadataIntoProducts(cachedProds, cachedVariants, cachedSellerMeta);
   });
-  const [orders, setOrders] = useState<OrderRecord[]>(() => loadJson(STORAGE_KEYS.ORDERS, []));
+  const [orderMetaMap, setOrderMetaMap] = useState<OrderMetaMap>(() =>
+    loadJson(STORAGE_KEYS.ORDER_META, {})
+  );
+  const [walletBalances, setWalletBalances] = useState<WalletBalanceMap>(() =>
+    loadJson(STORAGE_KEYS.WALLETS, {})
+  );
+  const [referralRecords, setReferralRecords] = useState<ReferralRecord[]>(() =>
+    loadJson(STORAGE_KEYS.REFERRALS, [])
+  );
+  const [deviceGuard, setDeviceGuard] = useState<DeviceGuardState>(() => getDeviceGuardState());
+  const [pendingReferralCode, setPendingReferralCode] = useState<string>(() => {
+    try {
+      return (localStorage.getItem(STORAGE_KEYS.PENDING_REF) || '').trim().toUpperCase();
+    } catch {
+      return '';
+    }
+  });
+  const [orders, setOrders] = useState<OrderRecord[]>(() => {
+    const cachedOrders = loadJson<OrderRecord[]>(STORAGE_KEYS.ORDERS, []);
+    const cachedTracking = loadJson<OrderTrackingMap>(STORAGE_KEYS.ORDER_TRACKING, {});
+    const cachedMeta = loadJson<OrderMetaMap>(STORAGE_KEYS.ORDER_META, {});
+    return cachedOrders.map((o) => {
+      const t = cachedTracking[o.id];
+      const m = cachedMeta[o.id];
+      return {
+        ...o,
+        ...(t
+          ? {
+              courier_name: o.courier_name || t.courier_name || '',
+              tracking_id: o.tracking_id || t.tracking_id || '',
+              tracking_url: o.tracking_url || t.tracking_url || '',
+              shipped_at: o.shipped_at || t.shipped_at,
+            }
+          : {}),
+        ...(m
+          ? {
+              coupon_codes: o.coupon_codes?.length ? o.coupon_codes : m.couponCodes,
+              base_shipping: o.base_shipping ?? m.baseShipping,
+              cod_fee: o.cod_fee ?? m.codFee,
+              wallet_used: o.wallet_used ?? m.walletUsed,
+              referral_code: o.referral_code || m.referralCode,
+              referrer_phone: o.referrer_phone || m.referrerPhone,
+            }
+          : {}),
+      };
+    });
+  });
   const [coupons, setCoupons] = useState<CouponCode[]>(() =>
     loadJson(STORAGE_KEYS.COUPONS, INITIAL_COUPONS)
   );
@@ -397,8 +456,10 @@ export default function App() {
   const [selectedProductInitialColorId, setSelectedProductInitialColorId] = useState<string>('');
   const [cardActiveColorIdMap, setCardActiveColorIdMap] = useState<Record<string, string>>({});
   const [cartOpen, setCartOpen] = useState(false);
+  const [reopenCartAfterLogin, setReopenCartAfterLogin] = useState(false);
   const [appliedCoupon, setAppliedCoupon] = useState<CouponCode | null>(null);
   const [customerModalOpen, setCustomerModalOpen] = useState(false);
+  const [referModalOpen, setReferModalOpen] = useState(false);
   const [sellerPortalOpen, setSellerPortalOpen] = useState(false);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTabKey>('all');
@@ -480,6 +541,20 @@ export default function App() {
     () => saveJson(STORAGE_KEYS.STOCK_NOTIFY_REQUESTS, stockNotifyRequests),
     [stockNotifyRequests]
   );
+  useEffect(() => saveJson(STORAGE_KEYS.ORDER_META, orderMetaMap), [orderMetaMap]);
+  useEffect(() => saveJson(STORAGE_KEYS.WALLETS, walletBalances), [walletBalances]);
+  useEffect(() => saveJson(STORAGE_KEYS.REFERRALS, referralRecords), [referralRecords]);
+  useEffect(() => {
+    try {
+      if (pendingReferralCode) {
+        localStorage.setItem(STORAGE_KEYS.PENDING_REF, pendingReferralCode);
+      } else {
+        localStorage.removeItem(STORAGE_KEYS.PENDING_REF);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [pendingReferralCode]);
   useEffect(() => saveLang(lang), [lang]);
 
   /* =========================
@@ -533,6 +608,67 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    hydrateDeviceGuardFromVault().then((dg) => {
+      if (!active) return;
+      if (user?.phone) {
+        const updated = recordPhoneOnDevice(user.phone);
+        setDeviceGuard(updated);
+      } else {
+        setDeviceGuard(dg);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.phone]);
+
+  const handledRefParamRef = useRef(false);
+  useEffect(() => {
+    if (handledRefParamRef.current) return;
+    handledRefParamRef.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const refParam = (params.get('ref') || '').trim().toUpperCase();
+    const decodedRef = decodePhoneFromReferralCode(refParam);
+    if (refParam && decodedRef) {
+      const dg = getDeviceGuardState();
+      const activePhone10 = normalizePhone10(user?.phone);
+      const isSameDeviceSelf =
+        decodedRef === activePhone10 || dg.knownPhones.includes(decodedRef);
+      if (dg.refLocked) {
+        showToast(
+          lang === 'hi'
+            ? '⚠️ इस फ़ोन पर रेफरल लाभ पहले ही उपयोग हो चुका है (1 फ़ोन = 1 रेफरल)।'
+            : '⚠️ Referral invite already used on this phone (1 referral per device).',
+          'info'
+        );
+        return;
+      }
+      if (isSameDeviceSelf) {
+        showToast(
+          lang === 'hi'
+            ? '⚠️ आप अपने ही फ़ोन पर अपना रेफरल लिंक उपयोग नहीं कर सकते।'
+            : '⚠️ You cannot claim your own referral link on the same phone.',
+          'error'
+        );
+        return;
+      }
+      setPendingReferralCode(refParam);
+      try {
+        localStorage.setItem(STORAGE_KEYS.PENDING_REF, refParam);
+      } catch {
+        // Ignore storage error
+      }
+      showToast(
+        lang === 'hi'
+          ? '🎁 रेफरल इनवाइट सक्रिय! पहले ऑर्डर पर WELCOME20 + ZIVO50 + ONLINE30 से ₹100 तक छूट पाएं!'
+          : '🎁 Referral invite active! Use WELCOME20 + ZIVO50 + ONLINE30 to save up to ₹100 on your 1st order!',
+        'success'
+      );
+    }
+  }, [lang, showToast, user?.phone]);
 
   const handledDeepLinkRef = useRef(false);
   useEffect(() => {
@@ -627,13 +763,28 @@ export default function App() {
    * SUPABASE INTEGRATION
    * ========================= */
   const toDbOrder = (ord: OrderRecord) => {
-    const { return_request: _omit, ...rest } = ord;
+    const {
+      return_request: _omit,
+      coupon_codes: _cc,
+      base_shipping: _bs,
+      cod_fee: _cf,
+      wallet_used: _wu,
+      referral_code: _rc,
+      referrer_phone: _rp,
+      ...rest
+    } = ord;
     return rest;
   };
 
   const toDbOrderLegacy = (ord: OrderRecord) => {
     const {
       return_request: _omit,
+      coupon_codes: _cc,
+      base_shipping: _bs,
+      cod_fee: _cf,
+      wallet_used: _wu,
+      referral_code: _rc,
+      referrer_phone: _rp,
       courier_name: _c,
       tracking_id: _t,
       tracking_url: _u,
@@ -645,17 +796,33 @@ export default function App() {
 
   const mergeTrackingIntoOrders = (
     ordList: OrderRecord[],
-    trackingMap: OrderTrackingMap
+    trackingMap: OrderTrackingMap,
+    metaMap: OrderMetaMap = orderMetaMap
   ): OrderRecord[] =>
     ordList.map((o) => {
       const t = trackingMap[o.id];
-      if (!t) return o;
+      const m = metaMap[o.id];
+      if (!t && !m) return o;
       return {
         ...o,
-        courier_name: o.courier_name || t.courier_name || '',
-        tracking_id: o.tracking_id || t.tracking_id || '',
-        tracking_url: o.tracking_url || t.tracking_url || '',
-        shipped_at: o.shipped_at || t.shipped_at,
+        ...(t
+          ? {
+              courier_name: o.courier_name || t.courier_name || '',
+              tracking_id: o.tracking_id || t.tracking_id || '',
+              tracking_url: o.tracking_url || t.tracking_url || '',
+              shipped_at: o.shipped_at || t.shipped_at,
+            }
+          : {}),
+        ...(m
+          ? {
+              coupon_codes: o.coupon_codes?.length ? o.coupon_codes : m.couponCodes,
+              base_shipping: o.base_shipping ?? m.baseShipping,
+              cod_fee: o.cod_fee ?? m.codFee,
+              wallet_used: o.wallet_used ?? m.walletUsed,
+              referral_code: o.referral_code || m.referralCode,
+              referrer_phone: o.referrer_phone || m.referrerPhone,
+            }
+          : {}),
       };
     });
 
@@ -689,6 +856,17 @@ export default function App() {
     sellerHelpTickets,
   };
 
+  const walletReferralSnapshotRef = useRef({
+    orderMetaMap,
+    walletBalances,
+    referralRecords,
+  });
+  walletReferralSnapshotRef.current = {
+    orderMetaMap,
+    walletBalances,
+    referralRecords,
+  };
+
   const pullFromCloudWithClient = useCallback(
     async (client: SupabaseClient, silent = false) => {
       const pullEpoch = cloudPullEpochRef.current;
@@ -715,6 +893,7 @@ export default function App() {
         let latestTrackingMap: OrderTrackingMap = {};
         let latestVariantsMap: ProductVariantsMap = {};
         let latestSellerMetaMap: ProductSellerMetaMap = marketplaceSnapshotRef.current.productSellerMetaMap;
+        let latestOrderMetaMap: OrderMetaMap = walletReferralSnapshotRef.current.orderMetaMap;
         if (stateRow?.payload) {
           const p = stateRow.payload as {
             categories?: Category[];
@@ -735,6 +914,9 @@ export default function App() {
             sellerFulfillments?: SellerOrderFulfillmentMap;
             sellerLedger?: SellerLedgerEntry[];
             sellerHelpTickets?: SellerHelpTicket[];
+            orderMetaMap?: OrderMetaMap;
+            walletBalances?: WalletBalanceMap;
+            referralRecords?: ReferralRecord[];
           };
           if (p.categories?.length) {
             const uniqueCats = Array.from(
@@ -819,6 +1001,16 @@ export default function App() {
           if (Array.isArray(p.sellerHelpTickets)) {
             setSellerHelpTickets(p.sellerHelpTickets);
           }
+          if (p.orderMetaMap && typeof p.orderMetaMap === 'object') {
+            latestOrderMetaMap = { ...latestOrderMetaMap, ...p.orderMetaMap };
+            setOrderMetaMap((prev) => ({ ...prev, ...p.orderMetaMap }));
+          }
+          if (p.walletBalances && typeof p.walletBalances === 'object') {
+            setWalletBalances(p.walletBalances);
+          }
+          if (Array.isArray(p.referralRecords)) {
+            setReferralRecords(p.referralRecords);
+          }
           if (p.returnRequests) {
             setReturnRequests((prev) => {
               const localMap = new Map(prev.map((r) => [String(r.id), r]));
@@ -875,13 +1067,22 @@ export default function App() {
         }
         if (Array.isArray(ordRows)) {
           if (ordRows.length > 0 || hasCloudStoreRow) {
-            const mergedOrds = mergeTrackingIntoOrders(ordRows as OrderRecord[], latestTrackingMap);
+            const mergedOrds = mergeTrackingIntoOrders(
+              ordRows as OrderRecord[],
+              latestTrackingMap,
+              latestOrderMetaMap
+            );
             const uniqueOrders = Array.from(
               new Map(mergedOrds.map((o, i) => [o.id || `ord-${i}`, o])).values()
             );
             setOrders(uniqueOrders);
-          } else if (Object.keys(latestTrackingMap).length > 0) {
-            setOrders((prev) => mergeTrackingIntoOrders(prev, latestTrackingMap));
+          } else if (
+            Object.keys(latestTrackingMap).length > 0 ||
+            Object.keys(latestOrderMetaMap).length > 0
+          ) {
+            setOrders((prev) =>
+              mergeTrackingIntoOrders(prev, latestTrackingMap, latestOrderMetaMap)
+            );
           }
         }
         setCloudError('');
@@ -1039,11 +1240,17 @@ export default function App() {
       sellerFulfillments?: SellerOrderFulfillmentMap;
       sellerLedger?: SellerLedgerEntry[];
       sellerHelpTickets?: SellerHelpTicket[];
+    },
+    walletReferralOverrides?: {
+      orderMetaMap?: OrderMetaMap;
+      walletBalances?: WalletBalanceMap;
+      referralRecords?: ReferralRecord[];
     }
   ) => {
     const client = sbClientRef.current;
     if (!client) return;
     const snap = marketplaceSnapshotRef.current;
+    const wrSnap = walletReferralSnapshotRef.current;
     try {
       const { error } = await client.from('zivora_store_state').upsert({
         id: 1,
@@ -1067,6 +1274,9 @@ export default function App() {
           sellerFulfillments: marketplaceOverrides?.sellerFulfillments ?? snap.sellerFulfillments,
           sellerLedger: marketplaceOverrides?.sellerLedger ?? snap.sellerLedger,
           sellerHelpTickets: marketplaceOverrides?.sellerHelpTickets ?? snap.sellerHelpTickets,
+          orderMetaMap: walletReferralOverrides?.orderMetaMap ?? wrSnap.orderMetaMap,
+          walletBalances: walletReferralOverrides?.walletBalances ?? wrSnap.walletBalances,
+          referralRecords: walletReferralOverrides?.referralRecords ?? wrSnap.referralRecords,
         },
       });
       if (error) {
@@ -1105,6 +1315,9 @@ export default function App() {
           sellerFulfillments,
           sellerLedger,
           sellerHelpTickets,
+          orderMetaMap,
+          walletBalances,
+          referralRecords,
         },
       });
       if (stateErr) throw stateErr;
@@ -1651,10 +1864,82 @@ export default function App() {
     fullAddress: string;
     subtotal: number;
     shipping: number;
+    baseShipping?: number;
+    codFee?: number;
+    walletUsed?: number;
     discount: number;
     total: number;
+    couponCode?: string;
+    couponCodes?: string[];
+    referralCode?: string;
   }): Promise<boolean> => {
     if (!user) return false;
+
+    const orderPhones = Array.from(
+      new Set(
+        [normalizePhone10(user.phone), normalizePhone10(structuredAddress.contactPhone)].filter(
+          Boolean
+        )
+      )
+    );
+    const primaryPhone10 = normalizePhone10(user.phone);
+
+    const redeemedCodes = Array.from(
+      new Set(
+        (payload.couponCodes && payload.couponCodes.length > 0
+          ? payload.couponCodes
+          : payload.couponCode
+          ? [payload.couponCode]
+          : payload.discount > 0 && appliedCoupon?.code
+          ? [appliedCoupon.code]
+          : []
+        )
+          .map((c) => c.trim().toUpperCase())
+          .filter(Boolean)
+      )
+    );
+
+    let nextCoupons = coupons;
+    if (redeemedCodes.length > 0 && payload.discount > 0) {
+      for (const redeemedCode of redeemedCodes) {
+        const targetCoupon = nextCoupons.find((c) => c.code.trim().toUpperCase() === redeemedCode);
+        if (targetCoupon && (targetCoupon.oncePerCustomer || targetCoupon.firstOrderOnly)) {
+          const usedSet = new Set(
+            (targetCoupon.usedByPhones || []).map((p) => normalizePhone10(p)).filter(Boolean)
+          );
+          if (orderPhones.some((ph) => usedSet.has(ph))) {
+            setAppliedCoupon(null);
+            showToast(t.couponAlreadyUsedErr(targetCoupon.code), 'error');
+            return false;
+          }
+          if (targetCoupon.firstOrderOnly) {
+            const hasPriorOrder = orders.some((o) => {
+              if (o.status === 'Cancelled') return false;
+              const ordPh = normalizePhone10(o.customer_phone);
+              return orderPhones.some(
+                (ph) => ordPh === ph || String(o.delivery_address || '').includes(ph)
+              );
+            });
+            if (hasPriorOrder) {
+              setAppliedCoupon(null);
+              showToast(t.couponFirstOrderOnlyErr(targetCoupon.code), 'error');
+              return false;
+            }
+          }
+        }
+        if (targetCoupon && orderPhones.length > 0) {
+          const mergedUsed = Array.from(
+            new Set([
+              ...(targetCoupon.usedByPhones || []).map((p) => normalizePhone10(p)).filter(Boolean),
+              ...orderPhones,
+            ])
+          );
+          nextCoupons = nextCoupons.map((c) =>
+            c.code.trim().toUpperCase() === redeemedCode ? { ...c, usedByPhones: mergedUsed } : c
+          );
+        }
+      }
+    }
 
     // Verify stock one more time before committing order
     const stockCheck = await handleValidateLiveStock(cart);
@@ -1666,6 +1951,87 @@ export default function App() {
     const now = new Date().toISOString();
     const orderId = 'ZIV-' + Date.now().toString().slice(-6);
     const initialStatus: OrderStatus = payload.paymentMode === 'RAZORPAY' ? 'Confirmed' : 'Pending';
+
+    // Validate Shopping Wallet deduction
+    const availableWallet = primaryPhone10 ? Number(walletBalances[primaryPhone10] || 0) : 0;
+    const requestedWallet = Math.max(0, Math.round(Number(payload.walletUsed || 0)));
+    const appliedWallet = Math.min(availableWallet, requestedWallet);
+    let nextWalletBalances = walletBalances;
+    if (appliedWallet > 0 && primaryPhone10) {
+      nextWalletBalances = {
+        ...walletBalances,
+        [primaryPhone10]: Math.max(0, availableWallet - appliedWallet),
+      };
+    }
+
+    // Validate Pending Referral (strictly link-only, 1st order only, 1 claim per physical phone/device)
+    const freshGuard = await hydrateDeviceGuardFromVault();
+    const refCode = (payload.referralCode || pendingReferralCode || '').trim().toUpperCase();
+    const decodedReferrerPhone = refCode ? decodePhoneFromReferralCode(refCode) : '';
+    const hasPriorActiveOrder = orders.some((o) => {
+      if (o.status === 'Cancelled') return false;
+      const ordPh = normalizePhone10(o.customer_phone);
+      return orderPhones.some((ph) => ordPh === ph);
+    });
+    const alreadyReferredBefore = referralRecords.some(
+      (r) =>
+        r.status !== 'Cancelled' &&
+        orderPhones.some((ph) => normalizePhone10(r.referredPhone) === ph)
+    );
+    const isSameDeviceSelfReferral = Boolean(
+      decodedReferrerPhone &&
+        (orderPhones.includes(decodedReferrerPhone) ||
+          freshGuard.knownPhones.includes(decodedReferrerPhone))
+    );
+    const isDeviceAlreadyClaimed =
+      freshGuard.refLocked ||
+      referralRecords.some(
+        (r) =>
+          r.status !== 'Cancelled' &&
+          ((r.deviceId && r.deviceId === freshGuard.deviceId) ||
+            freshGuard.knownPhones.includes(normalizePhone10(r.referredPhone)))
+      );
+    const isReferralEligible =
+      settings.referralEnabled !== false &&
+      Boolean(decodedReferrerPhone) &&
+      !isSameDeviceSelfReferral &&
+      !isDeviceAlreadyClaimed &&
+      !hasPriorActiveOrder &&
+      !alreadyReferredBefore;
+
+    let nextReferralRecords = referralRecords;
+    if (isReferralEligible && decodedReferrerPhone) {
+      const rewardAmount = Math.max(0, Number(settings.referralRewardAmount ?? 100));
+      const newRef: ReferralRecord = {
+        id: `REF-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        referrerPhone: decodedReferrerPhone,
+        referralCode: refCode,
+        referredPhone: primaryPhone10 || orderPhones[0] || '',
+        referredName: user.name,
+        deviceId: freshGuard.deviceId,
+        orderId,
+        rewardAmount,
+        status: 'Pending',
+        createdAt: now,
+      };
+      nextReferralRecords = [newRef, ...referralRecords];
+    }
+
+    // Lock this physical phone/device permanently once an order is placed so fake repeat IDs cannot claim referrals
+    const nextLockedGuard = lockDeviceForReferral(orderPhones);
+    setDeviceGuard(nextLockedGuard);
+
+    const nextOrderMetaMap: OrderMetaMap = {
+      ...orderMetaMap,
+      [orderId]: {
+        couponCodes: redeemedCodes,
+        baseShipping: payload.baseShipping,
+        codFee: payload.codFee,
+        walletUsed: appliedWallet,
+        referralCode: isReferralEligible ? refCode : undefined,
+        referrerPhone: isReferralEligible ? decodedReferrerPhone : undefined,
+      },
+    };
 
     const newOrder: OrderRecord = {
       id: orderId,
@@ -1683,6 +2049,12 @@ export default function App() {
       cancel_reason: '',
       return_reason: '',
       created_at: now,
+      coupon_codes: redeemedCodes,
+      base_shipping: payload.baseShipping,
+      cod_fee: payload.codFee,
+      wallet_used: appliedWallet,
+      referral_code: isReferralEligible ? refCode : undefined,
+      referrer_phone: isReferralEligible ? decodedReferrerPhone : undefined,
     };
 
     cloudPullEpochRef.current += 1;
@@ -1703,6 +2075,19 @@ export default function App() {
     });
 
     setProducts(updatedProducts);
+    if (nextCoupons !== coupons) {
+      setCoupons(nextCoupons);
+    }
+    setOrderMetaMap(nextOrderMetaMap);
+    if (nextWalletBalances !== walletBalances) {
+      setWalletBalances(nextWalletBalances);
+    }
+    if (nextReferralRecords !== referralRecords) {
+      setReferralRecords(nextReferralRecords);
+    }
+    if (pendingReferralCode) {
+      setPendingReferralCode('');
+    }
     setOrders((prev) => [newOrder, ...prev]);
     setCart([]);
     setAppliedCoupon(null);
@@ -1744,14 +2129,22 @@ export default function App() {
         }
         await syncStoreStateToCloud(
           categories,
-          coupons,
+          nextCoupons,
           settings,
           lifecycleConfig,
           tickets,
           visitedCustomers,
           returnRequests,
           orderTrackingMap,
-          nextAddressBook
+          nextAddressBook,
+          stockNotifyRequests,
+          productVariantsMap,
+          undefined,
+          {
+            orderMetaMap: nextOrderMetaMap,
+            walletBalances: nextWalletBalances,
+            referralRecords: nextReferralRecords,
+          }
         );
       } catch (err) {
         const msg = extractSupabaseError(err);
@@ -1760,6 +2153,141 @@ export default function App() {
       }
     }
     return true;
+  };
+
+  const applyReferralAndWalletOnStatusChange = (
+    orderId: string,
+    targetOrder: OrderRecord,
+    nextStatus: OrderStatus
+  ): {
+    nextOrderMetaMap: OrderMetaMap;
+    nextWalletBalances: WalletBalanceMap;
+    nextReferralRecords: ReferralRecord[];
+    changed: boolean;
+  } => {
+    const now = new Date().toISOString();
+    let nextOrderMetaMap = orderMetaMap;
+    let nextWalletBalances = walletBalances;
+    let nextReferralRecords = referralRecords;
+    let changed = false;
+
+    const existingMeta = orderMetaMap[orderId];
+    const buyerPhone10 = normalizePhone10(targetOrder.customer_phone);
+
+    if (nextStatus === 'Delivered') {
+      const refIdx = referralRecords.findIndex((r) => String(r.orderId) === String(orderId));
+      if (refIdx >= 0) {
+        const rec = referralRecords[refIdx];
+        if (rec.status === 'Pending') {
+          const refPhone10 = normalizePhone10(rec.referrerPhone);
+          const reward = Math.max(
+            0,
+            Number(rec.rewardAmount ?? settings.referralRewardAmount ?? 100)
+          );
+          if (refPhone10 && reward > 0 && refPhone10 !== buyerPhone10) {
+            nextWalletBalances = {
+              ...nextWalletBalances,
+              [refPhone10]: Number(nextWalletBalances[refPhone10] || 0) + reward,
+            };
+          }
+          nextReferralRecords = nextReferralRecords.map((r, idx) =>
+            idx === refIdx ? { ...r, status: 'Credited' as const, creditedAt: now } : r
+          );
+          changed = true;
+          if (refPhone10 && reward > 0 && refPhone10 !== buyerPhone10) {
+            showToast(
+              `🎉 Referral ₹${reward} credited to +91 ${refPhone10} shopping wallet!`,
+              'success'
+            );
+          }
+        }
+      } else if (
+        existingMeta?.referrerPhone &&
+        existingMeta.referrerPhone !== buyerPhone10 &&
+        !referralRecords.some((r) => String(r.orderId) === String(orderId))
+      ) {
+        const refPhone10 = normalizePhone10(existingMeta.referrerPhone);
+        const reward = Math.max(0, Number(settings.referralRewardAmount ?? 100));
+        if (refPhone10 && reward > 0) {
+          nextWalletBalances = {
+            ...nextWalletBalances,
+            [refPhone10]: Number(nextWalletBalances[refPhone10] || 0) + reward,
+          };
+          nextReferralRecords = [
+            {
+              id: `REF-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+              referrerPhone: refPhone10,
+              referralCode: existingMeta.referralCode || '',
+              referredPhone: buyerPhone10,
+              referredName: targetOrder.customer_name,
+              orderId,
+              rewardAmount: reward,
+              status: 'Credited',
+              createdAt: targetOrder.created_at || now,
+              creditedAt: now,
+            },
+            ...nextReferralRecords,
+          ];
+          changed = true;
+          showToast(
+            `🎉 Referral ₹${reward} credited to +91 ${refPhone10} shopping wallet!`,
+            'success'
+          );
+        }
+      }
+    } else if (nextStatus === 'Cancelled') {
+      const spentWallet = Math.max(
+        0,
+        Number(existingMeta?.walletUsed ?? targetOrder.wallet_used ?? 0)
+      );
+      if (spentWallet > 0 && !existingMeta?.walletRefunded && buyerPhone10) {
+        nextWalletBalances = {
+          ...nextWalletBalances,
+          [buyerPhone10]: Number(nextWalletBalances[buyerPhone10] || 0) + spentWallet,
+        };
+        nextOrderMetaMap = {
+          ...nextOrderMetaMap,
+          [orderId]: {
+            ...(existingMeta || {}),
+            walletUsed: spentWallet,
+            walletRefunded: true,
+          },
+        };
+        changed = true;
+        showToast(
+          lang === 'hi'
+            ? `₹${spentWallet} वॉलेट बैलेंस वापस क्रेडिट किया गया`
+            : `₹${spentWallet} wallet balance refunded to customer`,
+          'info'
+        );
+      }
+
+      if (
+        nextReferralRecords.some(
+          (r) => String(r.orderId) === String(orderId) && r.status === 'Pending'
+        )
+      ) {
+        nextReferralRecords = nextReferralRecords.map((r) =>
+          String(r.orderId) === String(orderId) && r.status === 'Pending'
+            ? { ...r, status: 'Cancelled' as const }
+            : r
+        );
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      if (nextOrderMetaMap !== orderMetaMap) setOrderMetaMap(nextOrderMetaMap);
+      if (nextWalletBalances !== walletBalances) setWalletBalances(nextWalletBalances);
+      if (nextReferralRecords !== referralRecords) setReferralRecords(nextReferralRecords);
+    }
+
+    return {
+      nextOrderMetaMap,
+      nextWalletBalances,
+      nextReferralRecords,
+      changed,
+    };
   };
 
   const getProductsAfterStockRestore = (orderToCancel: OrderRecord): Product[] | null => {
@@ -1779,6 +2307,7 @@ export default function App() {
     const target = orders.find((o) => o.id === orderId);
     if (!target || target.status === 'Cancelled') return;
     const restoredProducts = getProductsAfterStockRestore(target);
+    const rw = applyReferralAndWalletOnStatusChange(orderId, target, 'Cancelled');
 
     const now = new Date().toISOString();
     const updatedOrder: OrderRecord = {
@@ -1808,6 +2337,27 @@ export default function App() {
             .upsert(restoredProducts.map(toDbProduct));
           if (prodErr) throw prodErr;
         }
+        if (rw.changed) {
+          await syncStoreStateToCloud(
+            categories,
+            coupons,
+            settings,
+            lifecycleConfig,
+            tickets,
+            visitedCustomers,
+            returnRequests,
+            orderTrackingMap,
+            customerAddresses,
+            stockNotifyRequests,
+            productVariantsMap,
+            undefined,
+            {
+              orderMetaMap: rw.nextOrderMetaMap,
+              walletBalances: rw.nextWalletBalances,
+              referralRecords: rw.nextReferralRecords,
+            }
+          );
+        }
       } catch (err) {
         setCloudError(extractSupabaseError(err));
       }
@@ -1825,6 +2375,7 @@ export default function App() {
     if (newStatus === 'Cancelled') {
       restoredProducts = getProductsAfterStockRestore(target);
     }
+    const rw = applyReferralAndWalletOnStatusChange(orderId, target, newStatus);
 
     const now = new Date().toISOString();
     const updated: OrderRecord = {
@@ -1856,6 +2407,27 @@ export default function App() {
             .upsert(restoredProducts.map(toDbProduct));
           if (prodErr) throw prodErr;
         }
+        if (rw.changed) {
+          await syncStoreStateToCloud(
+            categories,
+            coupons,
+            settings,
+            lifecycleConfig,
+            tickets,
+            visitedCustomers,
+            returnRequests,
+            orderTrackingMap,
+            customerAddresses,
+            stockNotifyRequests,
+            productVariantsMap,
+            undefined,
+            {
+              orderMetaMap: rw.nextOrderMetaMap,
+              walletBalances: rw.nextWalletBalances,
+              referralRecords: rw.nextReferralRecords,
+            }
+          );
+        }
       } catch (err) {
         const msg = extractSupabaseError(err);
         setCloudError(msg);
@@ -1876,6 +2448,7 @@ export default function App() {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
     const nextStatus = tracking.status || target.status;
+    const rw = applyReferralAndWalletOnStatusChange(orderId, target, nextStatus);
     const now = new Date().toISOString();
     const shouldSetShippedAt =
       !target.shipped_at &&
@@ -1949,7 +2522,14 @@ export default function App() {
       customerAddresses,
       stockNotifyRequests,
       productVariantsMap,
-      { sellerFulfillments: nextFulfillments }
+      { sellerFulfillments: nextFulfillments },
+      rw.changed
+        ? {
+            orderMetaMap: rw.nextOrderMetaMap,
+            walletBalances: rw.nextWalletBalances,
+            referralRecords: rw.nextReferralRecords,
+          }
+        : undefined
     );
 
     if (sbClientRef.current) {
@@ -1981,9 +2561,12 @@ export default function App() {
   const handleDeleteOrder = async (orderId: string) => {
     const nextReturns = returnRequests.filter((r) => String(r.orderId) !== String(orderId));
     const nextTickets = tickets.filter((t) => String(t.orderId) !== String(orderId));
+    const nextOrderMetaMap = { ...orderMetaMap };
+    delete nextOrderMetaMap[orderId];
     setOrders((prev) => prev.filter((o) => o.id !== orderId));
     setReturnRequests(nextReturns);
     setTickets(nextTickets);
+    setOrderMetaMap(nextOrderMetaMap);
     showToast(`Order ${orderId} deleted`, 'info');
     syncStoreStateToCloud(
       categories,
@@ -1992,7 +2575,13 @@ export default function App() {
       lifecycleConfig,
       nextTickets,
       visitedCustomers,
-      nextReturns
+      nextReturns,
+      orderTrackingMap,
+      customerAddresses,
+      stockNotifyRequests,
+      productVariantsMap,
+      undefined,
+      { orderMetaMap: nextOrderMetaMap }
     );
     if (sbClientRef.current) {
       try {
@@ -4073,6 +4662,8 @@ export default function App() {
 
   const activeCategoryObj = categories.find((c) => c.name === activeCategory);
   const cartCount = cart.reduce((s, item) => s + Number(item.qty || 0), 0);
+  const activeUserPhone10 = normalizePhone10(user?.phone);
+  const activeWalletBalance = activeUserPhone10 ? Number(walletBalances[activeUserPhone10] || 0) : 0;
 
   const sectionTitle = useMemo(() => {
     if (priceFilter === 'T1') return t.lootDealsTitle(displaySettings.priceZoneUnder1);
@@ -4138,6 +4729,8 @@ export default function App() {
           visitedCustomers={visitedCustomers}
           deletedCustomers={deletedCustomers}
           stockNotifyRequests={stockNotifyRequests}
+          walletBalances={walletBalances}
+          referralRecords={referralRecords}
           marketplaceConfig={marketplaceConfig}
           sellers={sellers}
           categoryRequests={categoryRequests}
@@ -4225,13 +4818,76 @@ export default function App() {
           onDeleteProduct={handleDeleteProduct}
           onAddCoupon={(coupon) => {
             const cleanCode = coupon.code.trim().toUpperCase();
+            const cleanCompat = Array.from(
+              new Set(
+                (coupon.compatibleCodes || [])
+                  .map((x) => x.trim().toUpperCase())
+                  .filter((x) => x && x !== cleanCode)
+              )
+            );
+            const updatedOthers = coupons
+              .filter((c) => c.code.trim().toUpperCase() !== cleanCode)
+              .map((c) => {
+                const cCode = c.code.trim().toUpperCase();
+                if (!cleanCompat.includes(cCode)) return c;
+                const nextCompat = Array.from(
+                  new Set([...(c.compatibleCodes || []).map((x) => x.trim().toUpperCase()), cleanCode])
+                );
+                return { ...c, compatibleCodes: nextCompat, stackable: nextCompat.length > 0 };
+              });
             const next = [
-              { ...coupon, code: cleanCode },
-              ...coupons.filter((c) => c.code.trim().toUpperCase() !== cleanCode),
+              {
+                ...coupon,
+                code: cleanCode,
+                compatibleCodes: cleanCompat,
+                stackable: cleanCompat.length > 0,
+                usedByPhones: coupon.usedByPhones || [],
+              },
+              ...updatedOthers,
             ];
             setCoupons(next);
             syncStoreStateToCloud(categories, next);
             showToast(`Coupon ${cleanCode} added`, 'success');
+          }}
+          onUpdateCoupon={(updated) => {
+            const cleanCode = updated.code.trim().toUpperCase();
+            const cleanCompat = Array.isArray(updated.compatibleCodes)
+              ? Array.from(
+                  new Set(
+                    updated.compatibleCodes
+                      .map((x) => x.trim().toUpperCase())
+                      .filter((x) => x && x !== cleanCode)
+                  )
+                )
+              : null;
+            const next = coupons.map((c) => {
+              const cCode = c.code.trim().toUpperCase();
+              if (cCode === cleanCode) {
+                return {
+                  ...c,
+                  ...updated,
+                  code: cleanCode,
+                  compatibleCodes: cleanCompat ?? c.compatibleCodes,
+                  stackable: cleanCompat ? cleanCompat.length > 0 : updated.stackable,
+                };
+              }
+              if (cleanCompat !== null) {
+                const existing = (c.compatibleCodes || []).map((x) => x.trim().toUpperCase());
+                const shouldLink = cleanCompat.includes(cCode);
+                const nextOtherCompat = shouldLink
+                  ? Array.from(new Set([...existing, cleanCode]))
+                  : existing.filter((x) => x !== cleanCode);
+                return {
+                  ...c,
+                  compatibleCodes: nextOtherCompat,
+                  stackable: nextOtherCompat.length > 0,
+                };
+              }
+              return c;
+            });
+            setCoupons(next);
+            syncStoreStateToCloud(categories, next);
+            showToast(`Coupon ${cleanCode} updated`, 'success');
           }}
           onToggleCoupon={(code) => {
             const next = coupons.map((c) =>
@@ -4241,7 +4897,20 @@ export default function App() {
             syncStoreStateToCloud(categories, next);
           }}
           onDeleteCoupon={(code) => {
-            const next = coupons.filter((c) => c.code !== code);
+            const cleanCode = code.trim().toUpperCase();
+            const next = coupons
+              .filter((c) => c.code.trim().toUpperCase() !== cleanCode)
+              .map((c) => {
+                if (!Array.isArray(c.compatibleCodes)) return c;
+                const nextCompat = c.compatibleCodes.filter(
+                  (x) => x.trim().toUpperCase() !== cleanCode
+                );
+                return {
+                  ...c,
+                  compatibleCodes: nextCompat,
+                  stackable: nextCompat.length > 0,
+                };
+              });
             setCoupons(next);
             syncStoreStateToCloud(categories, next);
             showToast(`Coupon ${code} deleted`, 'info');
@@ -4773,6 +5442,58 @@ export default function App() {
             )}
           </div>
         </section>
+
+        {/* Prominent Refer & Earn ₹100 Shopping Wallet Banner */}
+        {displaySettings.referralEnabled !== false && (
+          <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-r from-emerald-950 via-slate-900 to-amber-950 text-white border border-emerald-700/60 shadow-lg p-4 sm:p-6">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0 shadow-md">
+                  <Gift className="w-6 h-6" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider">
+                      REFER &amp; EARN ₹{Number(displaySettings.referralRewardAmount ?? 100)}
+                    </span>
+                    {activeWalletBalance > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-400 text-slate-950 text-[10px] font-extrabold inline-flex items-center gap-1 tabular-nums">
+                        <Wallet className="w-3 h-3" />
+                        <span>Wallet: ₹{activeWalletBalance}</span>
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-base sm:text-xl font-extrabold text-white leading-snug">
+                    {t.referBannerTitle(Number(displaySettings.referralRewardAmount ?? 100))}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-emerald-100/90 leading-relaxed max-w-2xl">
+                    {t.referBannerSub(Number(displaySettings.referralRewardAmount ?? 100))}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setReferModalOpen(true)}
+                  className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-1.5 whitespace-nowrap"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>
+                    {t.referNowBtn} &bull; ₹{Number(displaySettings.referralRewardAmount ?? 100)}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReferModalOpen(true)}
+                  className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs sm:text-sm transition whitespace-nowrap"
+                >
+                  {t.howItWorksBtn}
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* Shop by Catalog Grid */}
         <section className="space-y-4">
@@ -5562,11 +6283,25 @@ export default function App() {
         savedAddresses={activeUserSavedAddresses}
         coupons={coupons}
         appliedCoupon={appliedCoupon}
+        orders={orders}
+        walletBalance={activeWalletBalance}
+        pendingReferralCode={pendingReferralCode}
+        deviceLockedForReferral={
+          deviceGuard.refLocked ||
+          referralRecords.some(
+            (r) =>
+              r.status !== 'Cancelled' &&
+              ((r.deviceId && r.deviceId === deviceGuard.deviceId) ||
+                deviceGuard.knownPhones.includes(normalizePhone10(r.referredPhone)))
+          )
+        }
+        deviceKnownPhones={deviceGuard.knownPhones}
         settings={displaySettings}
         lang={lang}
         onClose={() => setCartOpen(false)}
         onChangeQty={handleChangeCartQty}
         onOpenLogin={() => {
+          setReopenCartAfterLogin(true);
           setCartOpen(false);
           setCustomerModalOpen(true);
         }}
@@ -5595,6 +6330,10 @@ export default function App() {
         returnRequests={returnRequests}
         lifecycleConfig={displayLifecycle}
         savedAddresses={activeUserSavedAddresses}
+        walletBalance={activeWalletBalance}
+        referralEnabled={displaySettings.referralEnabled !== false}
+        referralRewardAmount={Number(displaySettings.referralRewardAmount ?? 100)}
+        onOpenReferEarn={() => setReferModalOpen(true)}
         onSaveAddress={(addr) => {
           if (user?.phone) {
             saveAddressForPhone(user.phone, addr);
@@ -5602,7 +6341,10 @@ export default function App() {
         }}
         onDeleteAddress={handleDeleteSavedAddress}
         onSelectSavedAddress={handleSelectSavedAddress}
-        onClose={() => setCustomerModalOpen(false)}
+        onClose={() => {
+          setCustomerModalOpen(false);
+          setReopenCartAfterLogin(false);
+        }}
         onLogin={(u) => {
           setUser(u);
           recordCustomerVisit(u);
@@ -5627,6 +6369,11 @@ export default function App() {
             });
           }
           showToast(lang === 'hi' ? `स्वागत है, ${u.name}!` : `Welcome, ${u.name}!`, 'success');
+          if (reopenCartAfterLogin) {
+            setReopenCartAfterLogin(false);
+            setCustomerModalOpen(false);
+            setCartOpen(true);
+          }
         }}
         onLogout={() => {
           setUser(null);
@@ -5645,6 +6392,52 @@ export default function App() {
         onOpenProduct={(prod) => {
           setCustomerModalOpen(false);
           setSelectedProduct(prod);
+        }}
+        onToast={showToast}
+      />
+
+      <ReferEarnModal
+        open={referModalOpen}
+        storeName={displaySettings.storeName}
+        lang={lang}
+        user={user}
+        walletBalance={activeWalletBalance}
+        rewardAmount={Number(displaySettings.referralRewardAmount ?? 100)}
+        referralRecords={referralRecords}
+        onClose={() => setReferModalOpen(false)}
+        onLogin={(u) => {
+          setUser(u);
+          setDeviceGuard(recordPhoneOnDevice(u.phone));
+          recordCustomerVisit(u);
+          const existingSaved = getSavedAddressesForPhone(u.phone);
+          if (existingSaved.length > 0) {
+            const def = existingSaved.find((a) => a.isDefault) || existingSaved[0];
+            setStructuredAddress({
+              contactName: def.contactName,
+              contactPhone: def.contactPhone,
+              house: def.house,
+              street: def.street,
+              landmark: def.landmark,
+              city: def.city,
+              state: def.state,
+              pincode: def.pincode,
+            });
+          } else {
+            setStructuredAddress({
+              ...EMPTY_STRUCTURED_ADDRESS,
+              contactName: u.name,
+              contactPhone: u.phone,
+            });
+          }
+          showToast(
+            lang === 'hi'
+              ? `वॉलेट और रेफरल लिंक तैयार है, ${u.name}!`
+              : `Referral link & wallet ready, ${u.name}!`,
+            'success'
+          );
+        }}
+        onShopNow={() => {
+          document.getElementById('catalog-section')?.scrollIntoView({ behavior: 'smooth' });
         }}
         onToast={showToast}
       />

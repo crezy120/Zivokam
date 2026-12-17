@@ -319,11 +319,15 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
       'Address',
       'Items',
       'Subtotal',
-      'Shipping',
+      'Base Shipping',
+      'COD Fee',
+      'Coupon Codes Used',
       'Discount',
+      'Wallet Used',
       'Total',
       'Payment Mode',
       'UTR/Ref',
+      'Referral Code',
       'Status',
       'Courier App',
       'Tracking ID',
@@ -336,6 +340,9 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
 
     const rows = filteredOrders.map((o) => {
       const orderSellers = getOrderSellers(o, products, sellers);
+      const codFeeVal = Number(o.cod_fee ?? 0);
+      const baseShipVal =
+        o.base_shipping !== undefined ? Number(o.base_shipping) : Math.max(0, Number(o.shipping || 0) - codFeeVal);
       return [
         o.id,
         formatDateTimeIN(o.created_at),
@@ -349,11 +356,15 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
           })
           .join(' | '),
         o.subtotal,
-        o.shipping,
+        baseShipVal,
+        codFeeVal,
+        (o.coupon_codes || []).join(' + '),
         o.discount,
+        Number(o.wallet_used ?? 0),
         o.total,
         o.payment_mode,
         o.utr_ref,
+        o.referral_code || '',
         o.status,
         o.courier_name || '',
         o.tracking_id || '',
@@ -544,10 +555,24 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                   <span className="font-mono font-extrabold text-sm text-slate-900">{o.id}</span>
                   <span className="text-slate-400">·</span>
                   <span className="text-slate-500">{formatDateTimeIN(o.created_at)}</span>
-                  <span className="text-slate-400">·</span>
-                  <span className="font-mono font-semibold text-slate-700">
-                    {o.payment_mode} ({o.utr_ref || '-'})
+                  <span
+                    className={`px-2.5 py-1 rounded-lg font-extrabold text-[11px] uppercase tracking-wide inline-flex items-center gap-1.5 shadow-xs ${
+                      o.payment_mode === 'COD'
+                        ? 'bg-amber-500 text-slate-950 border border-amber-600/40'
+                        : 'bg-emerald-600 text-white'
+                    }`}
+                  >
+                    <span>
+                      {o.payment_mode === 'COD'
+                        ? 'CASH ON DELIVERY (COD)'
+                        : `ONLINE PAID · ${o.payment_mode}`}
+                    </span>
                   </span>
+                  {o.payment_mode !== 'COD' && o.utr_ref && (
+                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 font-mono font-bold text-[11px] text-emerald-900">
+                      ID: {o.utr_ref}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2">
@@ -771,22 +796,110 @@ export const AdminOrdersTab: React.FC<AdminOrdersTabProps> = ({
                 onSaveOrderTracking={onSaveOrderTracking}
               />
 
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between tabular-nums">
-                <span className="text-[11px] text-slate-500">
-                  {o.items.length} item(s)
-                  {o.shipped_at && (
-                    <span className="text-sky-700 font-bold ml-2">
-                      · Dispatched: {formatDateTimeIN(o.shipped_at)}
-                    </span>
-                  )}
-                  {o.delivered_at && (
-                    <span className="text-emerald-700 font-bold ml-2">
-                      · Delivered: {formatDateTimeIN(o.delivered_at)}
-                    </span>
-                  )}
-                </span>
-                <span className="text-sm font-extrabold text-brand">Total: ₹{o.total}</span>
-              </div>
+              {/* Detailed Bill & Coupon Breakdown (For Customer Complaint Verification) */}
+              {(() => {
+                const codFeeVal = Number(o.cod_fee ?? 0);
+                const baseShipVal =
+                  o.base_shipping !== undefined
+                    ? Number(o.base_shipping)
+                    : Math.max(0, Number(o.shipping || 0) - codFeeVal);
+                const walletVal = Number(o.wallet_used ?? 0);
+                const appliedCoupons = (o.coupon_codes || []).filter(Boolean);
+                const hasCouponsOrDiscount = Number(o.discount || 0) > 0 || appliedCoupons.length > 0;
+                return (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-[11px] tabular-nums">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200/80">
+                      <span className="font-extrabold uppercase tracking-wider text-slate-700 text-[10px]">
+                        Full Bill &amp; Discount Breakdown
+                      </span>
+                      {o.referral_code && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px]">
+                          Referred via {o.referral_code}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex justify-between text-slate-700">
+                      <span>Items Subtotal ({o.items.length} item{o.items.length === 1 ? '' : 's'})</span>
+                      <span className="font-bold text-slate-900">₹{o.subtotal}</span>
+                    </div>
+                    {codFeeVal > 0 ? (
+                      <>
+                        <div className="flex justify-between text-slate-700">
+                          <span>Delivery Shipping</span>
+                          <span className="font-semibold">
+                            {baseShipVal === 0 ? 'Free (₹0)' : `₹${baseShipVal}`}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-amber-800 font-bold">
+                          <span>COD Extra Handling Fee</span>
+                          <span>+₹{codFeeVal}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex justify-between text-slate-700">
+                        <span>
+                          {o.payment_mode === 'COD' && o.shipping > 0
+                            ? 'Delivery + COD Fee'
+                            : 'Delivery Shipping'}
+                        </span>
+                        <span className="font-semibold">
+                          {o.shipping === 0 ? 'Free (₹0)' : `₹${o.shipping}`}
+                        </span>
+                      </div>
+                    )}
+                    {hasCouponsOrDiscount ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-emerald-800 font-bold">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>Coupon Discount Used:</span>
+                          {appliedCoupons.length > 0 ? (
+                            appliedCoupons.map((code) => (
+                              <span
+                                key={code}
+                                className="px-1.5 py-0.5 rounded bg-emerald-100 border border-emerald-300 font-mono text-[10px] font-extrabold text-emerald-900"
+                              >
+                                {code}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[10px] text-emerald-700 font-semibold">
+                              (Promo Coupon)
+                            </span>
+                          )}
+                        </div>
+                        <span>-₹{o.discount}</span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between text-slate-500">
+                        <span>Coupons Used</span>
+                        <span>None (₹0)</span>
+                      </div>
+                    )}
+                    {walletVal > 0 && (
+                      <div className="flex justify-between text-indigo-800 font-bold">
+                        <span>Shopping Wallet Balance Used</span>
+                        <span>-₹{walletVal}</span>
+                      </div>
+                    )}
+                    <div className="pt-1.5 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 font-medium">
+                        {o.shipped_at && (
+                          <span className="text-sky-700 font-bold">
+                            Dispatched: {formatDateTimeIN(o.shipped_at)}
+                          </span>
+                        )}
+                        {o.delivered_at && (
+                          <span className="text-emerald-700 font-bold ml-2">
+                            · Delivered: {formatDateTimeIN(o.delivered_at)}
+                          </span>
+                        )}
+                      </span>
+                      <span className="text-sm font-extrabold text-brand">
+                        Final Bill ({o.payment_mode === 'COD' ? 'COD' : 'Paid Online'}): ₹{o.total}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {o.cancel_reason && (
                 <p className="text-rose-700 font-semibold">

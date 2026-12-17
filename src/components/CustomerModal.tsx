@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Gift,
   Home,
   Lock,
   LogOut,
@@ -20,6 +21,7 @@ import {
   Trash2,
   Truck,
   UserCheck,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -85,6 +87,10 @@ interface CustomerModalProps {
     orderId?: string
   ) => void;
   onOpenProduct?: (product: Product) => void;
+  walletBalance?: number;
+  referralEnabled?: boolean;
+  referralRewardAmount?: number;
+  onOpenReferEarn?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -118,6 +124,10 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
   onSubmitReturnProof,
   onRateProduct,
   onOpenProduct,
+  walletBalance = 0,
+  referralEnabled = true,
+  referralRewardAmount = 100,
+  onOpenReferEarn,
   onToast,
 }) => {
   const t = UI_DICT[lang];
@@ -353,22 +363,56 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
               </div>
             ) : (
               <div className="space-y-5">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
-                  <div>
-                    <span className="text-[11px] font-semibold text-emerald-700">
-                      {t.loggedInLabel}
-                    </span>
-                    <h4 className="font-bold text-slate-900 text-base mt-0.5">{user.name}</h4>
-                    <p className="text-xs text-slate-500 font-medium">+91 {user.phone}</p>
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[11px] font-semibold text-emerald-700">
+                        {t.loggedInLabel}
+                      </span>
+                      <h4 className="font-bold text-slate-900 text-base mt-0.5">{user.name}</h4>
+                      <p className="text-xs text-slate-500 font-medium">+91 {user.phone}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onLogout}
+                      className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>{t.logout}</span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onLogout}
-                    className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>{t.logout}</span>
-                  </button>
+
+                  {/* Shopping Wallet & Refer & Earn Card */}
+                  <div className="p-3 rounded-xl bg-gradient-to-r from-emerald-950 to-slate-900 text-white flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                        <Wallet className="w-4 h-4 text-emerald-300" />
+                      </div>
+                      <div className="tabular-nums">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300 block">
+                          {t.walletBalanceLabel}
+                        </span>
+                        <span className="text-base font-extrabold text-white">₹{walletBalance}</span>
+                      </div>
+                    </div>
+                    {referralEnabled && onOpenReferEarn && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenReferEarn();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[11px] inline-flex items-center gap-1.5 shrink-0"
+                      >
+                        <Gift className="w-3.5 h-3.5" />
+                        <span>
+                          {lang === 'hi'
+                            ? `रेफर करें और ₹${referralRewardAmount} कमाएं`
+                            : `Refer & Earn ₹${referralRewardAmount}`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Saved Addresses Section */}
@@ -1508,11 +1552,60 @@ export const CustomerModal: React.FC<CustomerModalProps> = ({
                               );
                             })()}
 
+                            {/* Order Bill Details (Coupons / Wallet / COD Fee) */}
+                            {(ord.discount > 0 ||
+                              Number(ord.wallet_used ?? 0) > 0 ||
+                              Number(ord.cod_fee ?? 0) > 0 ||
+                              (ord.coupon_codes && ord.coupon_codes.length > 0)) && (
+                              <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] space-y-1 tabular-nums">
+                                <div className="flex justify-between text-slate-600">
+                                  <span>{t.itemsSubtotal}</span>
+                                  <span className="font-semibold">₹{ord.subtotal}</span>
+                                </div>
+                                {Number(ord.cod_fee ?? 0) > 0 && (
+                                  <div className="flex justify-between text-amber-800 font-semibold">
+                                    <span>{t.codHandlingFee}</span>
+                                    <span>+₹{ord.cod_fee}</span>
+                                  </div>
+                                )}
+                                {ord.discount > 0 && (
+                                  <div className="flex justify-between text-emerald-700 font-bold">
+                                    <span>
+                                      {t.couponDiscount}
+                                      {ord.coupon_codes && ord.coupon_codes.length > 0 && (
+                                        <span className="ml-1 font-mono text-[10px]">
+                                          ({ord.coupon_codes.join(' + ')})
+                                        </span>
+                                      )}
+                                    </span>
+                                    <span>-₹{ord.discount}</span>
+                                  </div>
+                                )}
+                                {Number(ord.wallet_used ?? 0) > 0 && (
+                                  <div className="flex justify-between text-indigo-700 font-bold">
+                                    <span>{t.walletDiscountLabel}</span>
+                                    <span>-₹{ord.wallet_used}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             {/* Footer Row */}
                             <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 tabular-nums">
-                              <span className="font-bold text-slate-900">
-                                {t.totalLabel} ₹{ord.total} · {ord.payment_mode}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-slate-900">
+                                  {t.totalLabel} ₹{ord.total}
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-md font-extrabold text-[10px] uppercase ${
+                                    ord.payment_mode === 'COD'
+                                      ? 'bg-amber-500 text-slate-950'
+                                      : 'bg-emerald-600 text-white'
+                                  }`}
+                                >
+                                  {ord.payment_mode === 'COD' ? 'COD' : `ONLINE · ${ord.payment_mode}`}
+                                </span>
+                              </div>
                               <div className="flex flex-wrap gap-1.5">
                                 <button
                                   type="button"

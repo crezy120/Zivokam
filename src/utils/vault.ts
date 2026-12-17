@@ -43,6 +43,13 @@ export const STORAGE_KEYS = {
   SELLER_FULFILLMENTS: 'zivora_seller_fulfillments_v1',
   SELLER_LEDGER: 'zivora_seller_ledger_v1',
   SELLER_HELP_TICKETS: 'zivora_seller_help_tickets_v1',
+  ORDER_META: 'zivora_order_meta_v1',
+  WALLETS: 'zivora_wallets_v1',
+  REFERRALS: 'zivora_referrals_v1',
+  PENDING_REF: 'zivora_pending_ref_v1',
+  DEVICE_ID: 'zivora_device_id_v1',
+  DEVICE_REF_LOCK: 'zivora_device_ref_lock_v1',
+  DEVICE_PHONES: 'zivora_device_phones_v1',
   SB_URL: 'zivora_sb_url',
   SB_KEY: 'zivora_sb_key',
 } as const;
@@ -507,6 +514,40 @@ export function buildProductShareUrl(productId: string): string {
   const base = buildStoreBaseUrl();
   if (!base) return '';
   return `${base}?product=${encodeURIComponent(productId)}`;
+}
+
+export function normalizePhone10(raw?: string): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : '';
+}
+
+const REF_CODE_OFFSET = 1_000_000_000;
+
+export function getReferralCodeForPhone(phone?: string): string {
+  const p10 = normalizePhone10(phone);
+  if (!p10) return '';
+  const num = Number(p10);
+  if (!Number.isFinite(num)) return '';
+  return `ZIV${(num + REF_CODE_OFFSET).toString(36).toUpperCase()}`;
+}
+
+export function decodePhoneFromReferralCode(code?: string): string {
+  const clean = String(code || '').trim().toUpperCase();
+  if (!clean.startsWith('ZIV') || clean.length < 7 || clean.length > 14) return '';
+  const body = clean.slice(3);
+  if (!/^[0-9A-Z]+$/.test(body)) return '';
+  const parsed = parseInt(body, 36);
+  if (!Number.isFinite(parsed)) return '';
+  const orig = parsed - REF_CODE_OFFSET;
+  const str = String(orig);
+  return /^\d{10}$/.test(str) ? str : '';
+}
+
+export function buildReferralShareUrl(code: string): string {
+  const clean = String(code || '').trim().toUpperCase();
+  const base = buildStoreBaseUrl();
+  const root = base || 'https://zivokam.vercel.app/';
+  return clean ? `${root}?ref=${encodeURIComponent(clean)}` : root;
 }
 
 export async function shareWithFriend(payload: {
@@ -1227,3 +1268,177 @@ export function getCustomerTicketThread(ticket: SupportTicket): TicketChatMessag
   }
   return thread;
 }
+
+/* =========================
+ * MULTI-LAYER DEVICE REFERRAL GUARD (ANTI-FAKE-ID LOCK)
+ * Persists deviceId, used phones, and referral claim lock across
+ * localStorage, document.cookie, and IndexedDB so the same phone cannot
+ * create multiple fake mobile IDs to claim repeat referral rewards.
+ * ========================= */
+export interface DeviceGuardState {
+  deviceId: string;
+  refLocked: boolean;
+  knownPhones: string[];
+}
+
+const IDB_DEVICE_GUARD_KEY = '__ziv_device_guard__';
+const COOKIE_DEVICE_ID = 'ziv_dev_id';
+const COOKIE_REF_LOCK = 'ziv_ref_lock';
+const COOKIE_DEV_PHONES = 'ziv_dev_phones';
+
+function readCookie(name: string): string {
+  if (typeof document === 'undefined') return '';
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
+function writeCookie(name: string, value: string): void {
+  if (typeof document === 'undefined') return;
+  try {
+    document.cookie = `${name}=${encodeURIComponent(value)}; max-age=34560000; path=/; SameSite=Lax`;
+  } catch {
+    // Ignore cookie errors
+  }
+}
+
+function generateDeviceId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return `DEV-${crypto.randomUUID()}`;
+    }
+  } catch {
+    // Fallback
+  }
+  return `DEV-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizePhoneList10(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out = new Set<string>();
+  list.forEach((raw) => {
+    const digits = String(raw || '').replace(/\D/g, '');
+    if (digits.length >= 10) out.add(digits.slice(-10));
+  });
+  return Array.from(out);
+}
+
+function persistDeviceGuardSync(state: DeviceGuardState): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.DEVICE_ID, state.deviceId);
+    if (state.refLocked) {
+      localStorage.setItem(STORAGE_KEYS.DEVICE_REF_LOCK, '1');
+    }
+    localStorage.setItem(STORAGE_KEYS.DEVICE_PHONES, JSON.stringify(state.knownPhones));
+  } catch {
+    // Ignore storage quota errors
+  }
+  writeCookie(COOKIE_DEVICE_ID, state.deviceId);
+  if (state.refLocked) {
+    writeCookie(COOKIE_REF_LOCK, '1');
+  }
+  if (state.knownPhones.length > 0) {
+    writeCookie(COOKIE_DEV_PHONES, state.knownPhones.slice(0, 12).join(','));
+  }
+}
+
+async function saveDeviceGuardToIdb(state: DeviceGuardState): Promise<void> {
+  const db = await openMediaDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      tx.objectStore(IDB_STORE_NAME).put({ id: IDB_DEVICE_GUARD_KEY, ...state });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function loadDeviceGuardFromIdb(): Promise<Partial<DeviceGuardState> | null> {
+  const db = await openMediaDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(IDB_STORE_NAME).get(IDB_DEVICE_GUARD_KEY);
+      req.onsuccess = () => resolve((req.result as Partial<DeviceGuardState>) || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export function getDeviceGuardState(): DeviceGuardState {
+  let lsId = '';
+  let lsLock = false;
+  let lsPhones: string[] = [];
+  try {
+    lsId = localStorage.getItem(STORAGE_KEYS.DEVICE_ID) || '';
+    lsLock = localStorage.getItem(STORAGE_KEYS.DEVICE_REF_LOCK) === '1';
+    lsPhones = normalizePhoneList10(
+      JSON.parse(localStorage.getItem(STORAGE_KEYS.DEVICE_PHONES) || '[]')
+    );
+  } catch {
+    // Ignore storage read errors
+  }
+
+  const ckId = readCookie(COOKIE_DEVICE_ID);
+  const ckLock = readCookie(COOKIE_REF_LOCK) === '1';
+  const ckPhones = normalizePhoneList10(readCookie(COOKIE_DEV_PHONES).split(',').filter(Boolean));
+
+  const deviceId = lsId || ckId || generateDeviceId();
+  const refLocked = lsLock || ckLock;
+  const knownPhones = Array.from(new Set([...lsPhones, ...ckPhones]));
+
+  const merged: DeviceGuardState = { deviceId, refLocked, knownPhones };
+  persistDeviceGuardSync(merged);
+  return merged;
+}
+
+export async function hydrateDeviceGuardFromVault(): Promise<DeviceGuardState> {
+  const current = getDeviceGuardState();
+  const idb = await loadDeviceGuardFromIdb();
+  const idbPhones = normalizePhoneList10(idb?.knownPhones || []);
+  const merged: DeviceGuardState = {
+    deviceId: String(idb?.deviceId || current.deviceId || generateDeviceId()),
+    refLocked: Boolean(current.refLocked || idb?.refLocked),
+    knownPhones: Array.from(new Set([...current.knownPhones, ...idbPhones])),
+  };
+  persistDeviceGuardSync(merged);
+  void saveDeviceGuardToIdb(merged);
+  return merged;
+}
+
+export function recordPhoneOnDevice(phone?: string): DeviceGuardState {
+  const digits = String(phone || '').replace(/\D/g, '');
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : '';
+  const current = getDeviceGuardState();
+  if (!phone10 || current.knownPhones.includes(phone10)) {
+    return current;
+  }
+  const next: DeviceGuardState = {
+    ...current,
+    knownPhones: [...current.knownPhones, phone10],
+  };
+  persistDeviceGuardSync(next);
+  void saveDeviceGuardToIdb(next);
+  return next;
+}
+
+export function lockDeviceForReferral(extraPhones: string[] = []): DeviceGuardState {
+  const current = getDeviceGuardState();
+  const normalizedExtras = normalizePhoneList10(extraPhones);
+  const next: DeviceGuardState = {
+    deviceId: current.deviceId,
+    refLocked: true,
+    knownPhones: Array.from(new Set([...current.knownPhones, ...normalizedExtras])),
+  };
+  persistDeviceGuardSync(next);
+  void saveDeviceGuardToIdb(next);
+  return next;
+}
+

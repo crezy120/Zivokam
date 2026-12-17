@@ -223,9 +223,35 @@ export const INITIAL_SETTINGS: StoreSettings = {
   footerAbout: "India's trusted budget utility, fashion & lifestyle wholesale platform.",
   footerCategories: '',
   metaPixelId: '',
+  referralEnabled: true,
+  referralRewardAmount: 100,
 };
 
 export const INITIAL_COUPONS: CouponCode[] = [
+  {
+    code: 'WELCOME20',
+    discount: 20,
+    minOrder: 199,
+    active: true,
+    paymentScope: 'ALL',
+    oncePerCustomer: true,
+    firstOrderOnly: true,
+    stackable: true,
+    compatibleCodes: ['ZIVO50'],
+    usedByPhones: [],
+  },
+  {
+    code: 'ZIVO50',
+    discount: 50,
+    minOrder: 499,
+    active: true,
+    paymentScope: 'ALL',
+    oncePerCustomer: false,
+    firstOrderOnly: false,
+    stackable: true,
+    compatibleCodes: ['WELCOME20'],
+    usedByPhones: [],
+  },
   { code: 'ZIVOKAM10', discount: 10, minOrder: 99, active: true },
   { code: 'BULK50', discount: 50, minOrder: 399, active: true },
 ];

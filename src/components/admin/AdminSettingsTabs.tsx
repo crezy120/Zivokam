@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, Download, ImagePlus, MessageCircle, Trash2, X } from 'lucide-react';
+import { Copy, Download, Gift, ImagePlus, MessageCircle, Pencil, Trash2, X } from 'lucide-react';
 import {
   CouponCode,
   OrderRecord,
   Product,
+  ReferralRecord,
   StoreSettings,
   VisitedCustomer,
 } from '../../types/store';
@@ -20,6 +21,7 @@ import {
   copyTextToClipboard,
   downloadCsvFile,
   formatDateTimeIN,
+  normalizePhone10,
 } from '../../utils/vault';
 
 /* =========================
@@ -28,6 +30,7 @@ import {
 interface AdminCouponsTabProps {
   coupons: CouponCode[];
   onAddCoupon: (coupon: CouponCode) => void;
+  onUpdateCoupon?: (coupon: CouponCode) => void;
   onToggleCoupon: (code: string) => void;
   onDeleteCoupon: (code: string) => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -36,6 +39,7 @@ interface AdminCouponsTabProps {
 export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
   coupons,
   onAddCoupon,
+  onUpdateCoupon,
   onToggleCoupon,
   onDeleteCoupon,
   onToast,
@@ -44,6 +48,76 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
   const [discount, setDiscount] = useState('');
   const [minOrder, setMinOrder] = useState('99');
   const [paymentScope, setPaymentScope] = useState<'ALL' | 'UPI'>('ALL');
+  const [oncePerCustomer, setOncePerCustomer] = useState(true);
+  const [firstOrderOnly, setFirstOrderOnly] = useState(false);
+  const [compatibleCodes, setCompatibleCodes] = useState<string[]>([]);
+
+  // Inline Edit state for any existing coupon card
+  const [editingCode, setEditingCode] = useState<string | null>(null);
+  const [editDiscount, setEditDiscount] = useState('');
+  const [editMinOrder, setEditMinOrder] = useState('');
+  const [editScope, setEditScope] = useState<'ALL' | 'UPI'>('ALL');
+  const [editOnce, setEditOnce] = useState(false);
+  const [editFirstOrder, setEditFirstOrder] = useState(false);
+  const [editCompat, setEditCompat] = useState<string[]>([]);
+
+  const hasWelcome20 = coupons.some((c) => c.code.trim().toUpperCase() === 'WELCOME20');
+  const hasZivo50 = coupons.some((c) => c.code.trim().toUpperCase() === 'ZIVO50');
+
+  const toggleCreateCompat = (targetCode: string) => {
+    const upper = targetCode.trim().toUpperCase();
+    setCompatibleCodes((prev) =>
+      prev.includes(upper) ? prev.filter((x) => x !== upper) : [...prev, upper]
+    );
+  };
+
+  const toggleEditCompat = (targetCode: string) => {
+    const upper = targetCode.trim().toUpperCase();
+    setEditCompat((prev) =>
+      prev.includes(upper) ? prev.filter((x) => x !== upper) : [...prev, upper]
+    );
+  };
+
+  const startEditCoupon = (c: CouponCode) => {
+    setEditingCode(c.code);
+    setEditDiscount(String(c.discount ?? ''));
+    setEditMinOrder(String(c.minOrder ?? 0));
+    setEditScope(c.paymentScope === 'UPI' ? 'UPI' : 'ALL');
+    setEditOnce(Boolean(c.oncePerCustomer));
+    setEditFirstOrder(Boolean(c.firstOrderOnly));
+    setEditCompat(
+      Array.isArray(c.compatibleCodes)
+        ? c.compatibleCodes.map((x) => x.trim().toUpperCase()).filter(Boolean)
+        : []
+    );
+  };
+
+  const saveEditCoupon = (original: CouponCode) => {
+    const discVal = Number(editDiscount);
+    const minVal = Math.max(0, Number(editMinOrder) || 0);
+    if (!discVal || discVal <= 0) {
+      onToast('Enter a valid flat discount amount (₹)', 'error');
+      return;
+    }
+    const cleanCompat = Array.from(
+      new Set(
+        editCompat
+          .map((x) => x.trim().toUpperCase())
+          .filter((x) => x && x !== original.code.trim().toUpperCase())
+      )
+    );
+    onUpdateCoupon?.({
+      ...original,
+      discount: discVal,
+      minOrder: minVal,
+      paymentScope: editScope,
+      oncePerCustomer: editOnce || editFirstOrder,
+      firstOrderOnly: editFirstOrder,
+      compatibleCodes: cleanCompat,
+      stackable: cleanCompat.length > 0,
+    });
+    setEditingCode(null);
+  };
 
   const handleAdd = () => {
     const cleanCode = code.trim().toUpperCase();
@@ -57,17 +131,32 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
       onToast('Coupon code already exists', 'error');
       return;
     }
+    const cleanCompat = Array.from(
+      new Set(
+        compatibleCodes
+          .map((x) => x.trim().toUpperCase())
+          .filter((x) => x && x !== cleanCode)
+      )
+    );
     onAddCoupon({
       code: cleanCode,
       discount: discVal,
       minOrder: minVal,
       active: true,
       paymentScope,
+      oncePerCustomer: oncePerCustomer || firstOrderOnly,
+      firstOrderOnly,
+      compatibleCodes: cleanCompat,
+      stackable: cleanCompat.length > 0,
+      usedByPhones: [],
     });
     setCode('');
     setDiscount('');
     setMinOrder('99');
     setPaymentScope('ALL');
+    setOncePerCustomer(true);
+    setFirstOrderOnly(false);
+    setCompatibleCodes([]);
   };
 
   return (
@@ -76,133 +165,479 @@ export const AdminCouponsTab: React.FC<AdminCouponsTabProps> = ({
         <div>
           <h2 className="text-lg font-extrabold text-slate-900">Manage Discount Coupon Codes</h2>
           <p className="text-xs text-slate-500">
-            Create promo codes for all payments or exclusive Online UPI discounts (automatically blocked on COD)
+            Lock coupons to 1 use per mobile number or First Order Only so the same customer cannot reuse them on multiple orders
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            if (!coupons.length) {
-              onToast('No coupons to export', 'error');
-              return;
-            }
-            const headers = ['Coupon Code', 'Discount (INR)', 'Min Order (INR)', 'Payment Scope', 'Status'];
-            const rows = coupons.map((c) => [
-              c.code,
-              c.discount,
-              c.minOrder,
-              c.paymentScope === 'UPI' ? 'Online UPI Only' : 'All (UPI + COD)',
-              c.active ? 'Active' : 'Paused',
-            ]);
-            downloadCsvFile(
-              `ZIVOKAM_Coupons_${new Date().toISOString().slice(0, 10)}.csv`,
-              [headers, ...rows]
-            );
-            onToast(`Downloaded ${coupons.length} coupons CSV`, 'success');
-          }}
-          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
-        >
-          <Download className="w-4 h-4" />
-          <span>Download CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {!hasWelcome20 && (
+            <button
+              type="button"
+              onClick={() =>
+                onAddCoupon({
+                  code: 'WELCOME20',
+                  discount: 20,
+                  minOrder: 199,
+                  active: true,
+                  paymentScope: 'ALL',
+                  oncePerCustomer: true,
+                  firstOrderOnly: true,
+                  compatibleCodes: hasZivo50 ? ['ZIVO50'] : [],
+                  stackable: hasZivo50,
+                  usedByPhones: [],
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5"
+            >
+              <span>+ Quick Add WELCOME20 (₹20 · 1st Order)</span>
+            </button>
+          )}
+          {!hasZivo50 && (
+            <button
+              type="button"
+              onClick={() =>
+                onAddCoupon({
+                  code: 'ZIVO50',
+                  discount: 50,
+                  minOrder: 499,
+                  active: true,
+                  paymentScope: 'ALL',
+                  oncePerCustomer: false,
+                  firstOrderOnly: false,
+                  compatibleCodes: hasWelcome20 ? ['WELCOME20'] : [],
+                  stackable: hasWelcome20,
+                  usedByPhones: [],
+                })
+              }
+              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5"
+            >
+              <span>+ Quick Add ZIVO50 (₹50 · Min ₹499)</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (!coupons.length) {
+                onToast('No coupons to export', 'error');
+                return;
+              }
+              const headers = [
+                'Coupon Code',
+                'Discount (INR)',
+                'Min Order (INR)',
+                'Payment Scope',
+                '1x Per Customer',
+                'First Order Only',
+                'Used By Count',
+                'Status',
+              ];
+              const rows = coupons.map((c) => [
+                c.code,
+                c.discount,
+                c.minOrder,
+                c.paymentScope === 'UPI' ? 'Online UPI Only' : 'All (UPI + COD)',
+                c.oncePerCustomer ? 'Yes (Locked 1x)' : 'No (Multiple)',
+                c.firstOrderOnly ? 'Yes (1st Order Only)' : 'No',
+                (c.usedByPhones || []).length,
+                c.active ? 'Active' : 'Paused',
+              ]);
+              downloadCsvFile(
+                `ZIVOKAM_Coupons_${new Date().toISOString().slice(0, 10)}.csv`,
+                [headers, ...rows]
+              );
+              onToast(`Downloaded ${coupons.length} coupons CSV`, 'success');
+            }}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4" />
+            <span>Download CSV</span>
+          </button>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">Coupon Code *</label>
-          <input
-            type="text"
-            value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="e.g. UPI20"
-            className="w-full px-3.5 py-2.5 text-sm font-bold uppercase border border-slate-300 rounded-xl outline-none focus:border-brand"
-          />
-        </div>
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">Flat Discount (₹) *</label>
-          <input
-            type="number"
-            value={discount}
-            onChange={(e) => setDiscount(e.target.value)}
-            placeholder="20"
-            className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
-          />
-        </div>
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">Min Order Value (₹)</label>
-          <input
-            type="number"
-            value={minOrder}
-            onChange={(e) => setMinOrder(e.target.value)}
-            className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-xl outline-none focus:border-brand"
-          />
-        </div>
-        <div>
-          <label className="text-xs font-bold text-slate-700 block mb-1">Valid On Payment</label>
-          <select
-            value={paymentScope}
-            onChange={(e) => setPaymentScope(e.target.value as 'ALL' | 'UPI')}
-            className="w-full px-3 py-2.5 text-sm font-semibold border border-slate-300 rounded-xl bg-white outline-none focus:border-brand"
+      <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+          <div>
+            <label className="text-xs font-bold text-slate-700 block mb-1">Coupon Code *</label>
+            <input
+              type="text"
+              value={code}
+              onChange={(e) => {
+                const next = e.target.value.toUpperCase();
+                setCode(next);
+                if (next.startsWith('WELCOME') || next.startsWith('FIRST')) {
+                  setOncePerCustomer(true);
+                  setFirstOrderOnly(true);
+                }
+              }}
+              placeholder="e.g. WELCOME20"
+              className="w-full px-3.5 py-2.5 text-sm font-bold uppercase border border-slate-300 bg-white rounded-xl outline-none focus:border-brand"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-700 block mb-1">Flat Discount (₹) *</label>
+            <input
+              type="number"
+              value={discount}
+              onChange={(e) => setDiscount(e.target.value)}
+              placeholder="20"
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 bg-white rounded-xl outline-none focus:border-brand"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-700 block mb-1">Min Order Value (₹)</label>
+            <input
+              type="number"
+              value={minOrder}
+              onChange={(e) => setMinOrder(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 bg-white rounded-xl outline-none focus:border-brand"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-bold text-slate-700 block mb-1">Valid On Payment</label>
+            <select
+              value={paymentScope}
+              onChange={(e) => setPaymentScope(e.target.value as 'ALL' | 'UPI')}
+              className="w-full px-3 py-2.5 text-sm font-semibold border border-slate-300 rounded-xl bg-white outline-none focus:border-brand"
+            >
+              <option value="ALL">All (UPI + COD)</option>
+              <option value="UPI">Online UPI Only</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold"
           >
-            <option value="ALL">All (UPI + COD)</option>
-            <option value="UPI">Online UPI Only</option>
-          </select>
+            + Add Coupon
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={handleAdd}
-          className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold"
-        >
-          + Add Coupon
-        </button>
+
+        <div className="flex flex-wrap items-center gap-4 pt-1">
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={oncePerCustomer || firstOrderOnly}
+              onChange={(e) => setOncePerCustomer(e.target.checked)}
+              className="w-4 h-4 accent-brand rounded"
+            />
+            <span>Lock 1x Per Mobile Number (Customer can redeem only once)</span>
+          </label>
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-indigo-800 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={firstOrderOnly}
+              onChange={(e) => {
+                setFirstOrderOnly(e.target.checked);
+                if (e.target.checked) setOncePerCustomer(true);
+              }}
+              className="w-4 h-4 accent-indigo-600 rounded"
+            />
+            <span>First Order Only (Blocks customers who already ordered before)</span>
+          </label>
+        </div>
+
+        {coupons.length > 0 && (
+          <div className="pt-2 border-t border-slate-200 space-y-1.5">
+            <p className="text-xs font-bold text-emerald-800">
+              Combine With Specific Coupons (Select which codes can work together with this new coupon):
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {coupons
+                .filter((c) => c.code.trim().toUpperCase() !== code.trim().toUpperCase())
+                .map((other) => {
+                  const upper = other.code.trim().toUpperCase();
+                  const checked = compatibleCodes.includes(upper);
+                  return (
+                    <label
+                      key={upper}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer transition ${
+                        checked
+                          ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                          : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCreateCompat(upper)}
+                        className="w-3.5 h-3.5 accent-emerald-600 rounded"
+                      />
+                      <span className="font-mono">{upper}</span>
+                      <span className="text-[10px] font-normal">(₹{other.discount} off)</span>
+                    </label>
+                  );
+                })}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {coupons.map((c, idx) => {
           const isUpiOnly = c.paymentScope === 'UPI';
+          const usedCount = (c.usedByPhones || []).length;
+          const isEditing = editingCode === c.code;
+          const compatList = Array.isArray(c.compatibleCodes)
+            ? c.compatibleCodes.filter(Boolean)
+            : [];
+          const otherCoupons = coupons.filter(
+            (x) => x.code.trim().toUpperCase() !== c.code.trim().toUpperCase()
+          );
+
           return (
             <div
               key={`${c.code}-${idx}`}
-              className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2"
+              className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex flex-col justify-between gap-3"
             >
-              <div>
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <p className="font-mono font-extrabold text-sm text-slate-900">{c.code}</p>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                      isUpiOnly
-                        ? 'bg-amber-100 text-amber-800'
-                        : 'bg-slate-200 text-slate-700'
-                    }`}
-                  >
-                    {isUpiOnly ? 'Online UPI Only' : 'UPI + COD'}
-                  </span>
+              {isEditing ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono font-extrabold text-sm text-slate-900">
+                      Editing: {c.code}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCode(null)}
+                      aria-label="Cancel coupon edit"
+                      className="p-1 rounded-lg text-slate-500 hover:bg-slate-200"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-0.5">
+                        Discount (₹)
+                      </label>
+                      <input
+                        type="number"
+                        value={editDiscount}
+                        onChange={(e) => setEditDiscount(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] font-bold text-slate-700 block mb-0.5">
+                        Min Order (₹)
+                      </label>
+                      <input
+                        type="number"
+                        value={editMinOrder}
+                        onChange={(e) => setEditMinOrder(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-xs font-bold bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 block mb-0.5">
+                      Valid On Payment
+                    </label>
+                    <select
+                      value={editScope}
+                      onChange={(e) => setEditScope(e.target.value as 'ALL' | 'UPI')}
+                      className="w-full px-2.5 py-1.5 text-xs font-semibold bg-white border border-slate-300 rounded-lg outline-none focus:border-brand"
+                    >
+                      <option value="ALL">All (UPI + COD)</option>
+                      <option value="UPI">Online UPI Only</option>
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 text-[11px] font-bold">
+                    <label className="inline-flex items-center gap-1.5 text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editOnce || editFirstOrder}
+                        onChange={(e) => setEditOnce(e.target.checked)}
+                        className="w-3.5 h-3.5 accent-brand rounded"
+                      />
+                      <span>1x / Number</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5 text-indigo-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={editFirstOrder}
+                        onChange={(e) => {
+                          setEditFirstOrder(e.target.checked);
+                          if (e.target.checked) setEditOnce(true);
+                        }}
+                        className="w-3.5 h-3.5 accent-indigo-600 rounded"
+                      />
+                      <span>1st Order Only</span>
+                    </label>
+                  </div>
+
+                  {otherCoupons.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                      <p className="text-[11px] font-bold text-emerald-800">
+                        Can Combine With:
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {otherCoupons.map((other) => {
+                          const upper = other.code.trim().toUpperCase();
+                          const checked = editCompat.includes(upper);
+                          return (
+                            <label
+                              key={upper}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold cursor-pointer ${
+                                checked
+                                  ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                  : 'bg-white border-slate-200 text-slate-600'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleEditCompat(upper)}
+                                className="w-3 h-3 accent-emerald-600 rounded"
+                              />
+                              <span className="font-mono">{upper}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => saveEditCoupon(c)}
+                      className="flex-1 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
+                    >
+                      Save Changes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingCode(null)}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-700 text-xs font-bold"
+                    >
+                      Cancel
+                    </button>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-600 tabular-nums mt-0.5">
-                  ₹{c.discount} OFF on Min ₹{c.minOrder}
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onToggleCoupon(c.code)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                    c.active
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-slate-200 text-slate-600'
-                  }`}
-                >
-                  {c.active ? 'Active' : 'Paused'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDeleteCoupon(c.code)}
-                  aria-label={`Delete coupon ${c.code}`}
-                  className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <p className="font-mono font-extrabold text-sm text-slate-900">{c.code}</p>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            isUpiOnly
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {isUpiOnly ? 'Online UPI Only' : 'UPI + COD'}
+                        </span>
+                        {c.oncePerCustomer && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-100 text-rose-800">
+                            1x / Number
+                          </span>
+                        )}
+                        {c.firstOrderOnly && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-800">
+                            1st Order Only
+                          </span>
+                        )}
+                        {compatList.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                            Combines: {compatList.join(', ')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-600 tabular-nums mt-1">
+                        ₹{c.discount} OFF on Min ₹{c.minOrder}
+                        {usedCount > 0 && (
+                          <span className="ml-2 text-slate-500 font-semibold">
+                            · Used: {usedCount} {usedCount === 1 ? 'customer' : 'customers'}
+                          </span>
+                        )}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onUpdateCoupon && (
+                        <button
+                          type="button"
+                          onClick={() => startEditCoupon(c)}
+                          aria-label={`Edit coupon ${c.code}`}
+                          title="Edit discount, min order & combine codes"
+                          className="p-1.5 rounded-lg text-slate-700 hover:bg-slate-200"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onToggleCoupon(c.code)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                          c.active
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {c.active ? 'Active' : 'Paused'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteCoupon(c.code)}
+                        aria-label={`Delete coupon ${c.code}`}
+                        className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {onUpdateCoupon && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCoupon({
+                            ...c,
+                            oncePerCustomer: !c.oncePerCustomer,
+                            firstOrderOnly: !c.oncePerCustomer ? c.firstOrderOnly : false,
+                          })
+                        }
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          c.oncePerCustomer
+                            ? 'bg-rose-50 border-rose-200 text-rose-700'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {c.oncePerCustomer ? '🔒 1x Lock: ON' : '🔓 1x Lock: OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCoupon({
+                            ...c,
+                            firstOrderOnly: !c.firstOrderOnly,
+                            oncePerCustomer: !c.firstOrderOnly ? true : c.oncePerCustomer,
+                          })
+                        }
+                        className={`px-2 py-1 rounded-md text-[10px] font-bold border transition ${
+                          c.firstOrderOnly
+                            ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
+                            : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {c.firstOrderOnly ? '✨ 1st Order: ON' : 'All Orders'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startEditCoupon(c)}
+                        className="px-2 py-1 rounded-md text-[10px] font-bold border bg-white border-slate-200 text-slate-700 hover:bg-slate-100"
+                      >
+                        ✏️ Edit / Combine ({compatList.length})
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           );
         })}
@@ -1173,6 +1608,39 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
         </div>
       </div>
 
+      {/* Refer & Earn ₹100 Wallet Program */}
+      <div className="space-y-3 border-t border-slate-100 pt-4 text-xs">
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand">
+          7. Refer &amp; Earn Shopping Wallet Program
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+          <label className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex items-center gap-2 font-bold text-emerald-950 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={draft.referralEnabled !== false}
+              onChange={(e) => setField('referralEnabled', e.target.checked)}
+              className="w-4 h-4 accent-emerald-600 rounded"
+            />
+            <span>Enable Refer &amp; Earn ₹{draft.referralRewardAmount ?? 100} Banner &amp; Wallet</span>
+          </label>
+          <div>
+            <label className="font-bold text-slate-700 block mb-1">
+              Referrer Shopping Wallet Reward on Delivery (₹)
+            </label>
+            <input
+              type="number"
+              min={0}
+              value={draft.referralRewardAmount ?? 100}
+              onChange={(e) => {
+                const n = Number(e.target.value);
+                setField('referralRewardAmount', Number.isFinite(n) ? Math.max(0, n) : 100);
+              }}
+              className="w-full px-3 py-2 border border-emerald-300 bg-emerald-50/30 rounded-xl tabular-nums font-bold"
+            />
+          </div>
+        </div>
+      </div>
+
       <div className="pt-2">
         <button
           type="button"
@@ -1194,8 +1662,11 @@ interface AdminCustomersTabProps {
   deletedCustomers?: string[];
   orders: OrderRecord[];
   products: Product[];
+  walletBalances?: Record<string, number>;
+  referralRecords?: ReferralRecord[];
   onDeleteCustomer: (customerKey: string) => void;
   onJumpToReviews: () => void;
+  onJumpToReferrals?: () => void;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -1204,8 +1675,11 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
   deletedCustomers = [],
   orders,
   products,
+  walletBalances = {},
+  referralRecords = [],
   onDeleteCustomer,
   onJumpToReviews,
+  onJumpToReferrals,
   onToast,
 }) => {
   const deletedSet = new Set(
@@ -1297,20 +1771,36 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
       'Total Orders',
       'Total Spent (INR)',
       'Visit Count',
+      'Wallet Balance (INR)',
+      'Friends Referred (Total)',
+      'Referred By',
       'Offer Eligible',
       'Last Activity',
       'Device',
     ];
-    const rows = customerList.map((c) => [
-      c.name,
-      c.phone || 'N/A',
-      c.orderCount,
-      c.totalSpent,
-      c.visitCount,
-      c.orderCount === 0 ? 'Yes (New Visitor)' : 'Repeat Buyer',
-      formatDateTimeIN(c.lastSeen),
-      c.device,
-    ]);
+    const rows = customerList.map((c) => {
+      const p10 = normalizePhone10(c.phone);
+      const walletBal = p10 ? Number(walletBalances[p10] || 0) : 0;
+      const totalReferred = p10
+        ? referralRecords.filter((r) => normalizePhone10(r.referrerPhone) === p10).length
+        : 0;
+      const referredBy = p10
+        ? referralRecords.find((r) => normalizePhone10(r.referredPhone) === p10)
+        : undefined;
+      return [
+        c.name,
+        c.phone || 'N/A',
+        c.orderCount,
+        c.totalSpent,
+        c.visitCount,
+        walletBal,
+        totalReferred,
+        referredBy ? `+91 ${normalizePhone10(referredBy.referrerPhone)} (${referredBy.status})` : '',
+        c.orderCount === 0 ? 'Yes (New Visitor)' : 'Repeat Buyer',
+        formatDateTimeIN(c.lastSeen),
+        c.device,
+      ];
+    });
     downloadCsvFile(`ZIVOKAM_Customers_${new Date().toISOString().slice(0, 10)}.csv`, [
       headers,
       ...rows,
@@ -1346,6 +1836,32 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
 
   return (
     <div className="space-y-5">
+      {/* Quick Shortcut to Full Referral Tracking & Offer Outreach */}
+      <div className="bg-slate-900 text-white p-5 rounded-2xl border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center shrink-0">
+            <Gift className="w-5 h-5" />
+          </div>
+          <div>
+            <h3 className="text-sm sm:text-base font-extrabold">
+              Referral Network &amp; Wallet Tracker ({referralRecords.length} Referrals)
+            </h3>
+            <p className="text-xs text-slate-300 mt-0.5">
+              Kisne kisko refer kiya, kiska ₹100 pending/credited hai, aur sabko WhatsApp Offer bhejne ke liye Referrals &amp; Wallet tab kholein.
+            </p>
+          </div>
+        </div>
+        {onJumpToReferrals && (
+          <button
+            type="button"
+            onClick={onJumpToReferrals}
+            className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold shrink-0"
+          >
+            Open Referrals &amp; Offers ({referralRecords.length}) &rarr;
+          </button>
+        )}
+      </div>
+
       {/* Built-in WhatsApp Broadcast & Repeat Order Sender */}
       <div className="bg-emerald-50/70 p-5 rounded-2xl border border-emerald-200 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1383,7 +1899,7 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
               Visited &amp; Registered Customers ({customerList.length})
             </h2>
             <p className="text-xs text-slate-500">
-              Track customer visits, repeat orders, and new-visitor offer eligibility
+              Track customer visits, repeat orders, referrals made, and wallet balances
             </p>
           </div>
           <button
@@ -1401,17 +1917,48 @@ export const AdminCustomersTab: React.FC<AdminCustomersTabProps> = ({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
             {customerList.map((c) => {
-              const cleanPhone = String(c.phone || '').replace(/\D/g, '').slice(-10);
+              const cleanPhone = normalizePhone10(c.phone);
+              const walletBal = cleanPhone ? Number(walletBalances[cleanPhone] || 0) : 0;
+              const custAllRefs = cleanPhone
+                ? referralRecords.filter((r) => normalizePhone10(r.referrerPhone) === cleanPhone)
+                : [];
+              const custCreditedRefs = custAllRefs.filter((r) => r.status === 'Credited').length;
+              const referredByRec = cleanPhone
+                ? referralRecords.find((r) => normalizePhone10(r.referredPhone) === cleanPhone)
+                : undefined;
+              const referrerCust = referredByRec
+                ? customerList.find(
+                    (x) => normalizePhone10(x.phone) === normalizePhone10(referredByRec.referrerPhone)
+                  )
+                : undefined;
               return (
                 <div
                   key={c.key}
                   className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
-                    <p className="font-bold text-slate-900 truncate">
-                      {c.name}{' '}
-                      {c.phone && <span className="text-slate-500 font-medium">(+91 {c.phone})</span>}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="font-bold text-slate-900 truncate">
+                        {c.name}{' '}
+                        {c.phone && <span className="text-slate-500 font-medium">(+91 {c.phone})</span>}
+                      </p>
+                      {walletBal > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[10px] tabular-nums">
+                          Wallet: ₹{walletBal}
+                        </span>
+                      )}
+                      {custAllRefs.length > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 font-bold text-[10px] tabular-nums">
+                          Referred {custAllRefs.length} ({custCreditedRefs} credited)
+                        </span>
+                      )}
+                      {referredByRec && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-bold text-[10px]">
+                          Referred by:{' '}
+                          {referrerCust?.name || `+91 ${normalizePhone10(referredByRec.referrerPhone)}`}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-[11px] text-slate-600 mt-0.5 tabular-nums">
                       Orders: <strong>{c.orderCount}</strong> · Spent:{' '}
                       <strong>₹{c.totalSpent}</strong> · Visits: <strong>{c.visitCount}</strong>

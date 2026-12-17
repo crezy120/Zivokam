@@ -16,13 +16,21 @@ import {
   CartItem,
   CouponCode,
   CustomerUser,
+  OrderRecord,
   Product,
   SavedCustomerAddress,
   StoreSettings,
   StructuredAddress,
 } from '../types/store';
+import { Gift, Wallet } from 'lucide-react';
 import { EMPTY_STRUCTURED_ADDRESS } from '../data/defaults';
-import { formatStructuredAddress, getCartItemKey, isSameStructuredAddress } from '../utils/vault';
+import {
+  decodePhoneFromReferralCode,
+  formatStructuredAddress,
+  getCartItemKey,
+  isSameStructuredAddress,
+  normalizePhone10,
+} from '../utils/vault';
 import { AppLang, UI_DICT } from '../utils/i18n';
 import { loadRazorpayCheckoutScript, startRazorpayCheckout } from '../utils/razorpay';
 import { SafeImage } from './SafeImage';
@@ -36,6 +44,11 @@ interface CartDrawerProps {
   savedAddresses?: SavedCustomerAddress[];
   coupons: CouponCode[];
   appliedCoupon: CouponCode | null;
+  orders?: OrderRecord[];
+  walletBalance?: number;
+  pendingReferralCode?: string;
+  deviceLockedForReferral?: boolean;
+  deviceKnownPhones?: string[];
   settings: StoreSettings;
   lang?: AppLang;
   onClose: () => void;
@@ -53,8 +66,14 @@ interface CartDrawerProps {
     fullAddress: string;
     subtotal: number;
     shipping: number;
+    baseShipping: number;
+    codFee: number;
+    walletUsed: number;
     discount: number;
     total: number;
+    couponCode?: string;
+    couponCodes?: string[];
+    referralCode?: string;
   }) => Promise<boolean>;
   onToast: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -68,6 +87,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   savedAddresses = [],
   coupons,
   appliedCoupon,
+  orders = [],
+  walletBalance = 0,
+  pendingReferralCode = '',
+  deviceLockedForReferral = false,
+  deviceKnownPhones = [],
   settings,
   lang = 'en',
   onClose,
@@ -85,6 +109,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const t = UI_DICT[lang];
   const [couponInput, setCouponInput] = useState('');
   const [couponMsg, setCouponMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [extraAppliedCoupons, setExtraAppliedCoupons] = useState<CouponCode[]>([]);
+  const [useWallet, setUseWallet] = useState(true);
   const [paymentMode, setPaymentMode] = useState<'RAZORPAY' | 'COD'>('RAZORPAY');
   const [submitting, setSubmitting] = useState(false);
   const [addingNewAddress, setAddingNewAddress] = useState(false);
@@ -100,18 +126,119 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     activeCoupons.find((c) => c.paymentScope === 'UPI' && subtotal >= Number(c.minOrder || 0)) ||
     activeCoupons.find((c) => c.paymentScope === 'UPI');
 
-  let discount = 0;
-  if (
-    appliedCoupon &&
-    appliedCoupon.active !== false &&
-    subtotal >= Number(appliedCoupon.minOrder || 0) &&
-    !(appliedCoupon.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY')
-  ) {
-    discount = Number(appliedCoupon.discount || 0);
-  }
+  const activeCustomerPhones = Array.from(
+    new Set(
+      [normalizePhone10(user?.phone), normalizePhone10(address.contactPhone)].filter(Boolean)
+    )
+  );
+
+  const getCouponCustomerBlockMsg = (coupon: CouponCode): string | null => {
+    if (activeCustomerPhones.length === 0) return null;
+    if (coupon.oncePerCustomer || coupon.firstOrderOnly) {
+      const usedSet = new Set((coupon.usedByPhones || []).map(normalizePhone10).filter(Boolean));
+      if (activeCustomerPhones.some((ph) => usedSet.has(ph))) {
+        return t.couponAlreadyUsedErr(coupon.code);
+      }
+    }
+    if (coupon.firstOrderOnly) {
+      const hasPriorOrder = orders.some((o) => {
+        if (o.status === 'Cancelled') return false;
+        const ordPhone = normalizePhone10(o.customer_phone);
+        return activeCustomerPhones.some(
+          (ph) => ordPhone === ph || String(o.delivery_address || '').includes(ph)
+        );
+      });
+      if (hasPriorOrder) {
+        return t.couponFirstOrderOnlyErr(coupon.code);
+      }
+    }
+    return null;
+  };
+
+  const isCouponEligibleNow = (c: CouponCode | null): boolean =>
+    Boolean(
+      c &&
+        c.active !== false &&
+        subtotal >= Number(c.minOrder || 0) &&
+        !(c.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY') &&
+        !getCouponCustomerBlockMsg(c)
+    );
+
+  const canCombineCoupons = (a: CouponCode, b: CouponCode): boolean => {
+    const codeA = a.code.trim().toUpperCase();
+    const codeB = b.code.trim().toUpperCase();
+    if (!codeA || !codeB || codeA === codeB) return false;
+    const listA = Array.isArray(a.compatibleCodes)
+      ? a.compatibleCodes.map((x) => x.trim().toUpperCase()).filter(Boolean)
+      : null;
+    const listB = Array.isArray(b.compatibleCodes)
+      ? b.compatibleCodes.map((x) => x.trim().toUpperCase()).filter(Boolean)
+      : null;
+    if (listA && listA.includes(codeB)) return true;
+    if (listB && listB.includes(codeA)) return true;
+    if (listA === null && a.stackable) return true;
+    if (listB === null && b.stackable) return true;
+    return false;
+  };
+
+  const resolveLiveCoupon = (c: CouponCode | null): CouponCode | null => {
+    if (!c) return null;
+    const upper = c.code.trim().toUpperCase();
+    return activeCoupons.find((x) => x.code.trim().toUpperCase() === upper) || c;
+  };
+
+  const rawSelectedCoupons: CouponCode[] = [];
+  const seenSelectedCodes = new Set<string>();
+  [appliedCoupon, ...extraAppliedCoupons].forEach((raw) => {
+    const resolved = resolveLiveCoupon(raw);
+    if (!resolved) return;
+    const upper = resolved.code.trim().toUpperCase();
+    if (!seenSelectedCodes.has(upper)) {
+      seenSelectedCodes.add(upper);
+      rawSelectedCoupons.push(resolved);
+    }
+  });
+
+  const eligibleSelectedCoupons = rawSelectedCoupons.filter((c) => isCouponEligibleNow(c));
+  const activeAppliedCouponCodes = eligibleSelectedCoupons.map((c) => c.code);
+  const rawTotalDiscount = eligibleSelectedCoupons.reduce(
+    (sum, c) => sum + Number(c.discount || 0),
+    0
+  );
+  const discount = Math.min(subtotal, rawTotalDiscount);
   const configuredCodFee = Math.max(0, Number(settings.codExtraFee ?? 29));
   const codFee = paymentMode === 'COD' && subtotal > 0 ? configuredCodFee : 0;
-  const total = Math.max(0, subtotal + shipping + codFee - discount);
+  const availableWallet = user ? Math.max(0, Math.round(Number(walletBalance) || 0)) : 0;
+  const payableBeforeWallet = Math.max(0, subtotal + shipping + codFee - discount);
+  const walletUsed =
+    useWallet && availableWallet > 0 ? Math.min(availableWallet, payableBeforeWallet) : 0;
+  const total = Math.max(0, payableBeforeWallet - walletUsed);
+
+  const decodedReferrerPhone = decodePhoneFromReferralCode(pendingReferralCode);
+  const isSelfReferral = Boolean(
+    decodedReferrerPhone &&
+      (activeCustomerPhones.includes(decodedReferrerPhone) ||
+        deviceKnownPhones.includes(decodedReferrerPhone))
+  );
+  const hasCustomerPriorOrder =
+    activeCustomerPhones.length > 0 &&
+    orders.some((o) => {
+      if (o.status === 'Cancelled') return false;
+      const ordPh = normalizePhone10(o.customer_phone);
+      return activeCustomerPhones.includes(ordPh);
+    });
+  const isReferralBlockedByDevice = Boolean(
+    pendingReferralCode && decodedReferrerPhone && (deviceLockedForReferral || isSelfReferral)
+  );
+  const activeReferralCode =
+    settings.referralEnabled !== false &&
+    pendingReferralCode &&
+    decodedReferrerPhone &&
+    !isSelfReferral &&
+    !deviceLockedForReferral &&
+    !hasCustomerPriorOrder
+      ? pendingReferralCode.trim().toUpperCase()
+      : '';
 
   const rawCodMin = Number(settings.codMinAmount ?? 0);
   const codMin =
@@ -147,14 +274,67 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   }, [codEligible, paymentMode]);
 
   useEffect(() => {
-    if (paymentMode === 'COD' && appliedCoupon?.paymentScope === 'UPI') {
-      setCouponMsg({
-        text: t.codPausedUpiCoupon(appliedCoupon.code, appliedCoupon.discount),
-        ok: false,
-      });
-      onApplyCoupon(null);
+    if (!appliedCoupon && extraAppliedCoupons.length > 0) {
+      onApplyCoupon(extraAppliedCoupons[0]);
+      setExtraAppliedCoupons((prev) => prev.slice(1));
+      return;
     }
-  }, [paymentMode, appliedCoupon, onApplyCoupon, t]);
+
+    if (paymentMode === 'COD') {
+      if (appliedCoupon?.paymentScope === 'UPI') {
+        setCouponMsg({
+          text: t.codPausedUpiCoupon(appliedCoupon.code, appliedCoupon.discount),
+          ok: false,
+        });
+        onApplyCoupon(null);
+        return;
+      }
+      const blockedExtraUpi = extraAppliedCoupons.find((c) => c.paymentScope === 'UPI');
+      if (blockedExtraUpi) {
+        setCouponMsg({
+          text: t.codPausedUpiCoupon(blockedExtraUpi.code, blockedExtraUpi.discount),
+          ok: false,
+        });
+        setExtraAppliedCoupons((prev) =>
+          prev.filter((c) => c.code.toUpperCase() !== blockedExtraUpi.code.toUpperCase())
+        );
+        return;
+      }
+    }
+
+    if (appliedCoupon) {
+      const target = resolveLiveCoupon(appliedCoupon) || appliedCoupon;
+      const blockErr = getCouponCustomerBlockMsg(target);
+      if (blockErr) {
+        setCouponMsg({ text: blockErr, ok: false });
+        onApplyCoupon(null);
+        return;
+      }
+    }
+    if (extraAppliedCoupons.length > 0) {
+      for (const extra of extraAppliedCoupons) {
+        const target = resolveLiveCoupon(extra) || extra;
+        const blockErr = getCouponCustomerBlockMsg(target);
+        if (blockErr) {
+          setCouponMsg({ text: blockErr, ok: false });
+          setExtraAppliedCoupons((prev) =>
+            prev.filter((c) => c.code.toUpperCase() !== extra.code.toUpperCase())
+          );
+          return;
+        }
+      }
+    }
+  }, [
+    paymentMode,
+    appliedCoupon,
+    extraAppliedCoupons,
+    user?.phone,
+    address.contactPhone,
+    orders,
+    coupons,
+    onApplyCoupon,
+    t,
+  ]);
 
   useEffect(() => {
     if (user && (!address.contactName || !address.contactPhone)) {
@@ -229,14 +409,56 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     setAddingNewAddress(false);
   };
 
+  const setAppliedCouponsList = (list: CouponCode[]) => {
+    const clean = list.filter(Boolean);
+    onApplyCoupon(clean[0] || null);
+    setExtraAppliedCoupons(clean.slice(1));
+  };
+
   const applyCouponCandidate = (match: CouponCode | undefined, forceSwitchOnline = false) => {
     if (!match) {
       onApplyCoupon(null);
+      setExtraAppliedCoupons([]);
       setCouponMsg({ text: t.invalidCoupon, ok: false });
       return;
     }
+
+    const matchUpper = match.code.trim().toUpperCase();
+    const isAlreadySelected = rawSelectedCoupons.some(
+      (c) => c.code.trim().toUpperCase() === matchUpper
+    );
+    if (isAlreadySelected) {
+      const remaining = rawSelectedCoupons.filter(
+        (c) => c.code.trim().toUpperCase() !== matchUpper
+      );
+      setAppliedCouponsList(remaining);
+      if (remaining.length === 0) {
+        setCouponMsg(null);
+      } else if (remaining.length === 1) {
+        setCouponMsg({
+          text: t.appliedCouponMsg(remaining[0].code, remaining[0].discount),
+          ok: true,
+        });
+      } else {
+        const remDisc = remaining.reduce((s, c) => s + Number(c.discount || 0), 0);
+        setCouponMsg({
+          text:
+            lang === 'hi'
+              ? `लागू कूपन (${remaining.map((c) => c.code).join(' + ')}): कुल ₹${remDisc} की छूट!`
+              : `Applied ${remaining.map((c) => c.code).join(' + ')}: ₹${remDisc} OFF total!`,
+          ok: true,
+        });
+      }
+      return;
+    }
+
+    const blockErr = getCouponCustomerBlockMsg(match);
+    if (blockErr) {
+      setCouponMsg({ text: blockErr, ok: false });
+      onToast(blockErr, 'error');
+      return;
+    }
     if (subtotal < Number(match.minOrder || 0)) {
-      onApplyCoupon(null);
       setCouponMsg({ text: t.minOrderCoupon(match.minOrder, match.code), ok: false });
       return;
     }
@@ -244,12 +466,71 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       if (forceSwitchOnline) {
         setPaymentMode('RAZORPAY');
       } else {
-        onApplyCoupon(null);
         setCouponMsg({ text: t.upiOnlyCouponErr(match.code), ok: false });
         return;
       }
     }
-    onApplyCoupon(match);
+
+    // Check against eligible active coupons (ignoring UPI restriction if forceSwitchOnline switched to RAZORPAY)
+    const currentlyActive = rawSelectedCoupons.filter((c) => {
+      if (c.active === false) return false;
+      if (subtotal < Number(c.minOrder || 0)) return false;
+      if (getCouponCustomerBlockMsg(c)) return false;
+      if (c.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY' && !forceSwitchOnline) return false;
+      return true;
+    });
+
+    if (currentlyActive.length === 0) {
+      setAppliedCouponsList([match]);
+      setCouponMsg({ text: t.appliedCouponMsg(match.code, match.discount), ok: true });
+      return;
+    }
+
+    const compatibleExisting = currentlyActive.filter((c) => canCombineCoupons(c, match));
+    const incompatibleExisting = currentlyActive.filter((c) => !canCombineCoupons(c, match));
+
+    if (incompatibleExisting.length === 0) {
+      const nextList = [...currentlyActive, match];
+      setAppliedCouponsList(nextList);
+      const comboTotal = nextList.reduce((s, c) => s + Number(c.discount || 0), 0);
+      setCouponMsg({
+        text:
+          lang === 'hi'
+            ? `कूपन लागू (${nextList.map((c) => c.code).join(' + ')}): कुल ₹${comboTotal} की छूट!`
+            : `Combined ${nextList.map((c) => c.code).join(' + ')}: ₹${comboTotal} OFF total!`,
+        ok: true,
+      });
+      return;
+    }
+
+    if (compatibleExisting.length > 0) {
+      const nextList = [...compatibleExisting, match];
+      setAppliedCouponsList(nextList);
+      const comboTotal = nextList.reduce((s, c) => s + Number(c.discount || 0), 0);
+      setCouponMsg({
+        text:
+          lang === 'hi'
+            ? `कूपन लागू (${nextList.map((c) => c.code).join(' + ')}): कुल ₹${comboTotal} की छूट!`
+            : `Combined ${nextList.map((c) => c.code).join(' + ')}: ₹${comboTotal} OFF total!`,
+        ok: true,
+      });
+      return;
+    }
+
+    // Prevent wiping a higher multi-coupon combo (e.g. ZIVO50 + WELCOME20 = ₹70) for a lower non-combinable coupon (e.g. ONLINE30 = ₹30)
+    const currentDiscountTotal = currentlyActive.reduce((s, c) => s + Number(c.discount || 0), 0);
+    if (currentlyActive.length > 1 || currentDiscountTotal > Number(match.discount || 0)) {
+      const activeNames = currentlyActive.map((c) => c.code).join(' + ');
+      const warnMsg =
+        lang === 'hi'
+          ? `अभी ${activeNames} (₹${currentDiscountTotal} छूट) लागू है। ${match.code} (₹${match.discount}) इनके साथ कम्बाइन नहीं है — बदलने के लिए पहले लागू कूपन पर टैप करके हटाएं।`
+          : `${activeNames} (₹${currentDiscountTotal} OFF) is already applied. ${match.code} (₹${match.discount}) cannot combine with them — tap an active coupon first to remove it.`;
+      setCouponMsg({ text: warnMsg, ok: false });
+      onToast(warnMsg, 'info');
+      return;
+    }
+
+    setAppliedCouponsList([match]);
     setCouponMsg({ text: t.appliedCouponMsg(match.code, match.discount), ok: true });
   };
 
@@ -301,6 +582,22 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
+    for (const selectedC of rawSelectedCoupons) {
+      const liveCoupon = resolveLiveCoupon(selectedC) || selectedC;
+      const blockErr = getCouponCustomerBlockMsg(liveCoupon);
+      if (blockErr) {
+        const remaining = rawSelectedCoupons.filter(
+          (x) => x.code.toUpperCase() !== liveCoupon.code.toUpperCase()
+        );
+        setAppliedCouponsList(remaining);
+        setCouponMsg({ text: blockErr, ok: false });
+        onToast(blockErr, 'error');
+        return;
+      }
+    }
+
+    const appliedCouponCode = activeAppliedCouponCodes[0];
+
     setSubmitting(true);
     try {
       if (onValidateLiveStock) {
@@ -322,19 +619,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
       if (paymentMode === 'RAZORPAY') {
         if (total < 1) {
-          // ₹0 free order fallback
+          // ₹0 free order (covered by coupon / wallet balance)
           const ok = await onPlaceOrder({
             paymentMode: 'RAZORPAY',
-            utrRef: 'FREE-ORDER',
+            utrRef: walletUsed > 0 ? 'WALLET-PAID' : 'FREE-ORDER',
             fullAddress,
             subtotal,
             shipping,
+            baseShipping: shipping,
+            codFee: 0,
+            walletUsed,
             discount,
             total,
+            couponCode: appliedCouponCode,
+            couponCodes: activeAppliedCouponCodes,
+            referralCode: activeReferralCode || undefined,
           });
           if (ok) {
             setCouponInput('');
             setCouponMsg(null);
+            setExtraAppliedCoupons([]);
           }
           setSubmitting(false);
           return;
@@ -373,12 +677,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           fullAddress,
           subtotal,
           shipping,
+          baseShipping: shipping,
+          codFee: 0,
+          walletUsed,
           discount,
           total,
+          couponCode: appliedCouponCode,
+          couponCodes: activeAppliedCouponCodes,
+          referralCode: activeReferralCode || undefined,
         });
         if (ok) {
           setCouponInput('');
           setCouponMsg(null);
+          setExtraAppliedCoupons([]);
         }
         setSubmitting(false);
         return;
@@ -390,12 +701,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         fullAddress,
         subtotal,
         shipping: shipping + codFee,
+        baseShipping: shipping,
+        codFee,
+        walletUsed,
         discount,
         total,
+        couponCode: appliedCouponCode,
+        couponCodes: activeAppliedCouponCodes,
+        referralCode: activeReferralCode || undefined,
       });
       if (ok) {
         setCouponInput('');
         setCouponMsg(null);
+        setExtraAppliedCoupons([]);
       }
     } finally {
       setSubmitting(false);
@@ -829,7 +1147,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   {activeCoupons.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {activeCoupons.map((c, idx) => {
-                        const isApplied = appliedCoupon?.code.toUpperCase() === c.code.toUpperCase();
+                        const isApplied = rawSelectedCoupons.some(
+                          (sel) => sel.code.trim().toUpperCase() === c.code.trim().toUpperCase()
+                        );
+                        const blockErr = getCouponCustomerBlockMsg(c);
                         return (
                           <button
                             key={`${c.code}-${idx}`}
@@ -839,7 +1160,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                               applyCouponCandidate(c, true);
                             }}
                             className={`text-left px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
-                              isApplied
+                              blockErr
+                                ? 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                                : isApplied
                                 ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                                 : 'bg-white border-slate-200 text-slate-700 hover:border-brand'
                             }`}
@@ -847,6 +1170,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             <span className="font-mono">{c.code}</span> · ₹{c.discount} OFF
                             {c.paymentScope === 'UPI' && (
                               <span className="ml-1 text-amber-700">({t.upiOnlyCouponTag})</span>
+                            )}
+                            {c.firstOrderOnly && !blockErr && (
+                              <span className="ml-1 text-indigo-700">({t.firstOrderOnlyTag})</span>
+                            )}
+                            {!c.firstOrderOnly && c.oncePerCustomer && !blockErr && (
+                              <span className="ml-1 text-rose-700">({t.oncePerCustomerTag})</span>
+                            )}
+                            {c.stackable && !blockErr && (
+                              <span className="ml-1 text-emerald-700">+</span>
+                            )}
+                            {blockErr && (
+                              <span className="ml-1 no-underline inline-block text-rose-600">
+                                ({t.couponUsedBadge})
+                              </span>
                             )}
                           </button>
                         );
@@ -863,6 +1200,76 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                     </p>
                   )}
                 </div>
+
+                {/* Referral Invite Banner */}
+                {activeReferralCode ? (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2 text-[11px] text-emerald-950">
+                    <Gift className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold">
+                        {lang === 'hi'
+                          ? `रेफरल आमंत्रण सक्रिय (${activeReferralCode})`
+                          : `Referral Invite Active (${activeReferralCode})`}
+                      </p>
+                      <p className="text-emerald-800 mt-0.5">
+                        {lang === 'hi'
+                          ? 'पहले ऑर्डर पर WELCOME20 + ZIVO50 + ONLINE30 कूपन चुनकर ₹100 तक बचाएं! डिलीवरी होने पर आपके दोस्त को भी ₹100 वॉलेट मिलेगा।'
+                          : 'Tap WELCOME20 + ZIVO50 + ONLINE30 above to save up to ₹100 on your 1st order! Your friend gets ₹100 Wallet after delivery.'}
+                      </p>
+                    </div>
+                  </div>
+                ) : isReferralBlockedByDevice ? (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2 text-[11px] text-amber-950">
+                    <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-extrabold">
+                        {lang === 'hi'
+                          ? 'इस फ़ोन/डिवाइस पर रेफरल लॉक है'
+                          : 'Referral Locked on This Phone'}
+                      </p>
+                      <p className="text-amber-800 mt-0.5">
+                        {isSelfReferral
+                          ? lang === 'hi'
+                            ? 'आप अपने ही फ़ोन पर स्वयं का रेफरल लिंक उपयोग नहीं कर सकते (नया दोस्त अपने फ़ोन से लिंक खोले तभी ₹100 मिलेगा)।'
+                            : 'Self/same-phone referral is blocked. Your friend must open the invite link from their own phone.'
+                          : lang === 'hi'
+                          ? 'इस फ़ोन से पहले ही ऑर्डर/रेफरल उपयोग हो चुका है — फेक ID से दोबारा रेफरल मान्य नहीं है।'
+                          : '1 referral reward is allowed per phone/device. Switching numbers on the same phone is not eligible.'}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Shopping Wallet Balance Toggle */}
+                {user && availableWallet > 0 && (
+                  <label className="p-3.5 rounded-xl border border-indigo-200 bg-indigo-50/70 flex items-center justify-between gap-2.5 cursor-pointer">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                        <Wallet className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-indigo-950">
+                          {t.useWalletBalanceLabel(availableWallet)}
+                        </p>
+                        <p className="text-[11px] text-indigo-700 font-semibold">
+                          {useWallet && walletUsed > 0
+                            ? lang === 'hi'
+                              ? `इस ऑर्डर में -₹${walletUsed} वॉलेट से कटेंगे`
+                              : `Applying -₹${walletUsed} from Shopping Wallet`
+                            : lang === 'hi'
+                            ? 'वॉलेट बैलेंस लागू करने के लिए चुनें'
+                            : 'Check box to apply Shopping Wallet balance'}
+                        </p>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={useWallet}
+                      onChange={(e) => setUseWallet(e.target.checked)}
+                      className="w-4 h-4 accent-indigo-600 rounded shrink-0"
+                    />
+                  </label>
+                )}
 
                 {/* Bill Summary */}
                 <div className="p-3.5 rounded-xl border border-slate-200 bg-white space-y-2 text-xs tabular-nums">
@@ -893,8 +1300,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   )}
                   {discount > 0 && (
                     <div className="flex justify-between text-emerald-700 font-semibold">
-                      <span>{t.couponDiscount}</span>
+                      <span>
+                        {t.couponDiscount}
+                        {activeAppliedCouponCodes.length > 0 && (
+                          <span className="ml-1 font-mono text-[10px] text-emerald-800">
+                            ({activeAppliedCouponCodes.join(' + ')})
+                          </span>
+                        )}
+                      </span>
                       <span>-₹{discount}</span>
+                    </div>
+                  )}
+                  {walletUsed > 0 && (
+                    <div className="flex justify-between text-indigo-700 font-semibold">
+                      <span>{t.walletDiscountLabel}</span>
+                      <span>-₹{walletUsed}</span>
                     </div>
                   )}
                   <div className="border-t border-slate-100 pt-2 flex justify-between text-base font-extrabold text-slate-900">

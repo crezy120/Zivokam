@@ -202,25 +202,48 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
 
     // Totals
     const totRight = pageW - margin - 10;
+    const codFeeVal = Number(order.cod_fee ?? 0);
+    const baseShipVal =
+      order.base_shipping !== undefined
+        ? Number(order.base_shipping)
+        : Math.max(0, Number(order.shipping || 0) - codFeeVal);
+    const walletVal = Number(order.wallet_used ?? 0);
+    const couponLabel =
+      order.coupon_codes && order.coupon_codes.length > 0
+        ? `Discount (${order.coupon_codes.join(' + ')})`
+        : 'Discount';
+
     doc.setFontSize(9.5);
     doc.setTextColor(51, 65, 85);
     doc.text(`Subtotal: Rs. ${order.subtotal}`, totRight, y, { align: 'right' });
     y += 16;
-    doc.text(
-      `${order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}: Rs. ${order.shipping}`,
-      totRight,
-      y,
-      { align: 'right' }
-    );
-    y += 16;
+    if (codFeeVal > 0) {
+      doc.text(`Shipping: Rs. ${baseShipVal}`, totRight, y, { align: 'right' });
+      y += 16;
+      doc.text(`COD Handling Fee: Rs. ${codFeeVal}`, totRight, y, { align: 'right' });
+      y += 16;
+    } else {
+      doc.text(
+        `${order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}: Rs. ${order.shipping}`,
+        totRight,
+        y,
+        { align: 'right' }
+      );
+      y += 16;
+    }
     if (order.discount > 0) {
       doc.setTextColor(4, 120, 87);
-      doc.text(`Discount: -Rs. ${order.discount}`, totRight, y, { align: 'right' });
+      doc.text(`${pdfSafe(couponLabel)}: -Rs. ${order.discount}`, totRight, y, { align: 'right' });
+      y += 16;
+    }
+    if (walletVal > 0) {
+      doc.setTextColor(67, 56, 202);
+      doc.text(`Shopping Wallet Used: -Rs. ${walletVal}`, totRight, y, { align: 'right' });
       y += 16;
     }
 
     doc.setDrawColor(15, 23, 42);
-    doc.line(pageW - margin - 190, y - 4, pageW - margin, y - 4);
+    doc.line(pageW - margin - 210, y - 4, pageW - margin, y - 4);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(12);
     doc.setTextColor(15, 23, 42);
@@ -364,13 +387,39 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
             <p>
               Subtotal: <strong>₹{order.subtotal}</strong>
             </p>
-            <p>
-              {order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}:{' '}
-              <strong>₹{order.shipping}</strong>
-            </p>
+            {Number(order.cod_fee ?? 0) > 0 ? (
+              <>
+                <p>
+                  Shipping:{' '}
+                  <strong>
+                    ₹
+                    {order.base_shipping !== undefined
+                      ? order.base_shipping
+                      : Math.max(0, Number(order.shipping || 0) - Number(order.cod_fee || 0))}
+                  </strong>
+                </p>
+                <p className="text-amber-800">
+                  COD Handling Fee: <strong>+₹{order.cod_fee}</strong>
+                </p>
+              </>
+            ) : (
+              <p>
+                {order.payment_mode === 'COD' && order.shipping > 0 ? 'Shipping / COD Fee' : 'Shipping'}:{' '}
+                <strong>₹{order.shipping}</strong>
+              </p>
+            )}
             {order.discount > 0 && (
               <p className="text-emerald-700">
-                Discount: <strong>-₹{order.discount}</strong>
+                Discount
+                {order.coupon_codes && order.coupon_codes.length > 0
+                  ? ` (${order.coupon_codes.join(' + ')})`
+                  : ''}
+                : <strong>-₹{order.discount}</strong>
+              </p>
+            )}
+            {Number(order.wallet_used ?? 0) > 0 && (
+              <p className="text-indigo-700">
+                Shopping Wallet Used: <strong>-₹{order.wallet_used}</strong>
               </p>
             )}
             <p className="text-base font-extrabold text-slate-900 pt-1">

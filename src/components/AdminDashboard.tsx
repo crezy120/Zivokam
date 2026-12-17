@@ -28,6 +28,7 @@ import {
   OrderRecord,
   OrderStatus,
   Product,
+  ReferralRecord,
   ReturnRequest,
   SellerAccount,
   SellerCategoryRequest,
@@ -38,6 +39,7 @@ import {
   StoreSettings,
   SupportTicket,
   VisitedCustomer,
+  WalletBalanceMap,
 } from '../types/store';
 import {
   ADMIN_RING_STORAGE_KEY,
@@ -62,6 +64,7 @@ import { AdminCatalogTab } from './admin/AdminCatalogTab';
 import { AdminReturnsTab } from './admin/AdminReturnsTab';
 import { AdminReviewsTab } from './admin/AdminReviewsTab';
 import { AdminSellerSection, AdminSellersTab } from './admin/AdminSellersTab';
+import { AdminReferralsTab } from './admin/AdminReferralsTab';
 import {
   AdminCouponsTab,
   AdminCustomersTab,
@@ -164,6 +167,7 @@ export type AdminTabKey =
   | 'returns'
   | 'editor'
   | 'customers'
+  | 'referrals'
   | 'supabase';
 
 interface AdminDashboardProps {
@@ -178,6 +182,8 @@ interface AdminDashboardProps {
   visitedCustomers: VisitedCustomer[];
   deletedCustomers?: string[];
   stockNotifyRequests?: StockNotifyMap;
+  walletBalances?: WalletBalanceMap;
+  referralRecords?: ReferralRecord[];
   marketplaceConfig: MarketplaceConfig;
   sellers: SellerAccount[];
   categoryRequests: SellerCategoryRequest[];
@@ -262,6 +268,7 @@ interface AdminDashboardProps {
   onClearStockNotify?: (productId: string) => void;
   onDeleteProduct: (productId: string) => void;
   onAddCoupon: (coupon: CouponCode) => void;
+  onUpdateCoupon?: (coupon: CouponCode) => void;
   onToggleCoupon: (code: string) => void;
   onDeleteCoupon: (code: string) => void;
   onApproveReturn: (retId: string, companyName: string, note: string) => void;
@@ -807,6 +814,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
     },
     { key: 'editor', label: 'A-to-Z Store Editor' },
     { key: 'customers', label: 'Customers' },
+    {
+      key: 'referrals',
+      label:
+        (props.referralRecords?.length || 0) > 0
+          ? `Referrals & Wallet (${props.referralRecords?.length || 0})`
+          : 'Referrals & Wallet',
+    },
     { key: 'supabase', label: 'Supabase Live Cloud' },
   ];
 
@@ -1401,6 +1415,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
           <AdminCouponsTab
             coupons={props.coupons}
             onAddCoupon={props.onAddCoupon}
+            onUpdateCoupon={props.onUpdateCoupon}
             onToggleCoupon={props.onToggleCoupon}
             onDeleteCoupon={props.onDeleteCoupon}
             onToast={props.onToast}
@@ -1446,8 +1461,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
             deletedCustomers={props.deletedCustomers}
             orders={props.orders}
             products={props.products}
+            walletBalances={props.walletBalances}
+            referralRecords={props.referralRecords}
             onDeleteCustomer={props.onDeleteCustomer}
             onJumpToReviews={() => setActiveTab('reviews')}
+            onJumpToReferrals={() => setActiveTab('referrals')}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'referrals' && (
+          <AdminReferralsTab
+            referralRecords={props.referralRecords || []}
+            walletBalances={props.walletBalances || {}}
+            orders={props.orders}
+            visitedCustomers={props.visitedCustomers}
+            settings={props.settings}
             onToast={props.onToast}
           />
         )}

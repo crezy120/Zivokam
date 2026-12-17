@@ -309,9 +309,45 @@ export interface OrderRecord {
   courier_name?: string;
   tracking_id?: string;
   tracking_url?: string;
+  coupon_codes?: string[];
+  base_shipping?: number;
+  cod_fee?: number;
+  wallet_used?: number;
+  referral_code?: string;
+  referrer_phone?: string;
   created_at: string;
   updated_at?: string;
 }
+
+export interface OrderBillMeta {
+  couponCodes?: string[];
+  baseShipping?: number;
+  codFee?: number;
+  walletUsed?: number;
+  walletRefunded?: boolean;
+  referralCode?: string;
+  referrerPhone?: string;
+}
+
+export type OrderMetaMap = Record<string, OrderBillMeta>;
+
+export type ReferralStatus = 'Pending' | 'Credited' | 'Cancelled';
+
+export interface ReferralRecord {
+  id: string;
+  orderId: string;
+  referrerPhone: string;
+  referredPhone: string;
+  referredName: string;
+  referralCode: string;
+  deviceId?: string;
+  rewardAmount: number;
+  status: ReferralStatus;
+  createdAt: string;
+  creditedAt?: string;
+}
+
+export type WalletBalanceMap = Record<string, number>;
 
 export interface OrderTrackingInfo {
   courier_name?: string;
@@ -343,6 +379,11 @@ export interface CouponCode {
   minOrder: number;
   active: boolean;
   paymentScope?: 'ALL' | 'UPI';
+  oncePerCustomer?: boolean;
+  firstOrderOnly?: boolean;
+  stackable?: boolean;
+  compatibleCodes?: string[];
+  usedByPhones?: string[];
 }
 
 export interface StoreSettings {
@@ -393,6 +434,8 @@ export interface StoreSettings {
   footerAbout: string;
   footerCategories: string;
   metaPixelId?: string;
+  referralEnabled?: boolean;
+  referralRewardAmount?: number;
 }
 
 export interface LifecycleConfig {
