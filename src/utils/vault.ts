@@ -511,9 +511,14 @@ export function buildStoreBaseUrl(): string {
 }
 
 export function buildProductShareUrl(productId: string): string {
-  const base = buildStoreBaseUrl();
-  if (!base) return '';
-  return `${base}?product=${encodeURIComponent(productId)}`;
+  if (typeof window === 'undefined') return '';
+  const origin = window.location.origin;
+  const pathname = window.location.pathname || '/';
+  const encodedId = encodeURIComponent(productId);
+  if (pathname === '/' || pathname === '/index.html') {
+    return `${origin}/p/${encodedId}`;
+  }
+  return `${origin}${pathname}?product=${encodedId}`;
 }
 
 export function normalizePhone10(raw?: string): string {

@@ -680,7 +680,9 @@ export default function App() {
       setActiveSellerFilter(sharedSellerId);
     }
     if (handledDeepLinkRef.current || !products.length) return;
-    const sharedProdId = params.get('product');
+    const pathMatch = window.location.pathname.match(/^\/p\/([^/]+)\/?$/i);
+    const sharedProdId =
+      params.get('product') || (pathMatch ? decodeURIComponent(pathMatch[1]) : '');
     if (!sharedProdId) {
       handledDeepLinkRef.current = true;
       return;
