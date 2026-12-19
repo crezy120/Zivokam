@@ -19,6 +19,22 @@
   ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/((?!api/|assets/|sw\\.js|manifest\\.webmanifest|pwa-.*\\.png|apple-touch-icon\\.png|icon\\.svg|robots\\.txt|sitemap\\.xml).*)", "destination": "/index.html" }
+    { "source": "/p/:id", "destination": "/api/share?id=:id" },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(WhatsApp|facebookexternalhit|Facebot|Twitterbot|TelegramBot|Slackbot|LinkedInBot|Pinterest|Discordbot|Googlebot).*"
+        },
+        {
+          "type": "query",
+          "key": "product"
+        }
+      ],
+      "destination": "/api/share"
+    },
+    { "source": "/((?!api/|p/|assets/|sw\\.js|manifest\\.webmanifest|pwa-.*\\.png|apple-touch-icon\\.png|icon\\.svg|robots\\.txt|sitemap\\.xml).*)", "destination": "/index.html" }
   ]
 }

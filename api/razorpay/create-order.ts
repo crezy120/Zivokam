@@ -120,6 +120,7 @@ export default async function handler(req: RequestWithBody, res: ServerResponse)
           customer_phone: customerPhone || '',
         },
       }),
+      signal: AbortSignal.timeout(12000),
     });
 
     const data = (await rzpRes.json().catch(() => ({}))) as Record<string, unknown>;
