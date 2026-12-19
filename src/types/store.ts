@@ -32,6 +32,7 @@ export interface ProductColorVariant {
   name: string;
   hex: string;
   images: string[];
+  autoTint?: boolean;
 }
 
 export type ProductVariantsMap = Record<string, ProductColorVariant[]>;

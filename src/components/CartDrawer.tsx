@@ -112,6 +112,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [extraAppliedCoupons, setExtraAppliedCoupons] = useState<CouponCode[]>([]);
   const [useWallet, setUseWallet] = useState(true);
   const [paymentMode, setPaymentMode] = useState<'RAZORPAY' | 'COD'>('RAZORPAY');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [addingNewAddress, setAddingNewAddress] = useState(false);
   const [addressLabel, setAddressLabel] = useState<'Home' | 'Work' | 'Other'>('Home');
@@ -618,6 +619,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       const fullAddress = formatStructuredAddress(address);
 
       if (paymentMode === 'RAZORPAY') {
+        setPaymentError(null);
         if (total < 1) {
           // ₹0 free order (covered by coupon / wallet balance)
           const ok = await onPlaceOrder({
@@ -666,7 +668,14 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         }
 
         if (outcome.status === 'error') {
-          onToast(outcome.message, 'error');
+          const displayErr =
+            outcome.code === 'RAZORPAY_NOT_CONFIGURED'
+              ? lang === 'hi'
+                ? 'ऑनलाइन पेमेंट अभी उपलब्ध नहीं है। कृपया Cash on Delivery (COD) चुनकर ऑर्डर कन्फर्म करें।'
+                : 'Online payment is temporarily unavailable. Please choose Cash on Delivery (COD) to complete your order.'
+              : outcome.message;
+          setPaymentError(displayErr);
+          onToast(displayErr, 'error');
           setSubmitting(false);
           return;
         }
@@ -1340,7 +1349,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       type="radio"
                       name="payment-mode"
                       checked={paymentMode === 'RAZORPAY'}
-                      onChange={() => setPaymentMode('RAZORPAY')}
+                      onChange={() => {
+                        setPaymentMode('RAZORPAY');
+                        setPaymentError(null);
+                      }}
                       className="mt-1"
                     />
                     <div className="flex-1 space-y-1">
@@ -1388,7 +1400,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       name="payment-mode"
                       disabled={!codEligible}
                       checked={paymentMode === 'COD'}
-                      onChange={() => setPaymentMode('COD')}
+                      onChange={() => {
+                        setPaymentMode('COD');
+                        setPaymentError(null);
+                      }}
                       className="mt-1"
                     />
                     <div className="flex-1">
@@ -1423,7 +1438,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         </div>
 
         {cart.length > 0 && (
-          <div className="p-4 border-t border-slate-200 bg-white space-y-1.5">
+          <div className="p-4 border-t border-slate-200 bg-white space-y-2">
+            {paymentError && (
+              <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold leading-snug">
+                {paymentError}
+              </div>
+            )}
             {stockIssues.length > 0 && (
               <p className="text-[11px] font-bold text-rose-600 text-center">
                 {lang === 'hi'

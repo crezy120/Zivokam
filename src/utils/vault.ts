@@ -914,6 +914,7 @@ export function normalizeColorVariants(raw: unknown): ProductColorVariant[] {
       name: name || `Color ${idx + 1}`,
       hex,
       images,
+      ...(obj.autoTint === true ? { autoTint: true } : {}),
     });
   });
   return out;

@@ -26,6 +26,7 @@ import {
 } from '../utils/vault';
 import { AppLang, localizeCategoryName, UI_DICT } from '../utils/i18n';
 import { SafeImage } from './SafeImage';
+import { TintedProductImage } from './common/TintedProductImage';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -119,11 +120,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const colorVariants = product.color_variants || [];
   const activeColorVariant =
     colorVariants.find((v) => v.id === selectedColorId) || colorVariants[0] || null;
+  const firstRealVariantImage =
+    colorVariants.find((v) => v.images && v.images.length > 0)?.images || [];
+  const baseProductImages =
+    product.images?.length ? product.images : firstRealVariantImage;
+  const activeUsesAutoTint = Boolean(
+    activeColorVariant &&
+      activeColorVariant.autoTint &&
+      (!activeColorVariant.images || activeColorVariant.images.length === 0)
+  );
+  const activeTintHex = activeUsesAutoTint ? activeColorVariant?.hex || null : null;
   const images =
     activeColorVariant && activeColorVariant.images.length > 0
       ? activeColorVariant.images
-      : product.images?.length
-      ? product.images
+      : baseProductImages.length
+      ? baseProductImages
       : [''];
   const displayedImage =
     selectedImage && images.includes(selectedImage) ? selectedImage : images[0] || '';
@@ -305,9 +316,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                     transform: `scale(${zoomScale})`,
                   }}
                 >
-                  <SafeImage
-                    key={displayedImage || 'main-img'}
+                  <TintedProductImage
+                    key={`${displayedImage || 'main-img'}-${activeTintHex || 'orig'}`}
                     src={displayedImage}
+                    tintHex={activeTintHex}
                     alt={product.title}
                     fallbackLabel={product.title}
                     className="w-full h-full object-contain p-1.5"
@@ -334,7 +346,12 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         displayedImage === url ? 'border-brand' : 'border-slate-200 hover:border-slate-400'
                       }`}
                     >
-                      <SafeImage src={url} alt={`${product.title} ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
+                      <TintedProductImage
+                        src={url}
+                        tintHex={activeTintHex}
+                        alt={`${product.title} ${idx + 1}`}
+                        className="w-full h-full object-contain p-0.5"
+                      />
                     </button>
                   ))}
                 </div>

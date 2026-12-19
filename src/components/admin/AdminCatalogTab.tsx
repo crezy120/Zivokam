@@ -30,22 +30,12 @@ import {
   resizeIconFileToDataUrl,
 } from '../../utils/vault';
 import { CategoryIcon, SafeImage } from '../SafeImage';
+import { RgbColorPickerButton } from '../common/RgbColorPicker';
+import { TintedProductImage } from '../common/TintedProductImage';
+import { APPAREL_COLOR_PRESETS } from '../../utils/garmentColor';
+import { BulkImportPanel } from './BulkImportPanel';
 
-const COLOR_PRESETS: Array<{ name: string; hex: string }> = [
-  { name: 'Acid Black', hex: '#1f2937' },
-  { name: 'Black', hex: '#111827' },
-  { name: 'Dark Green', hex: '#14532d' },
-  { name: 'Maroon', hex: '#7f1d1d' },
-  { name: 'Olive', hex: '#4d5d33' },
-  { name: 'Navy Blue', hex: '#1e3a8a' },
-  { name: 'White', hex: '#f8fafc' },
-  { name: 'Heather Grey', hex: '#6b7280' },
-  { name: 'Beige', hex: '#d6c7b2' },
-  { name: 'Sky Blue', hex: '#0284c7' },
-  { name: 'Mustard', hex: '#ca8a04' },
-  { name: 'Red', hex: '#dc2626' },
-  { name: 'Pink', hex: '#db2777' },
-];
+const COLOR_PRESETS = APPAREL_COLOR_PRESETS;
 
 const DEFAULT_SPEC_LABELS = {
   s1: 'Material / Fabric',
@@ -109,6 +99,7 @@ interface AdminCatalogTabProps {
     product: Omit<Product, 'id' | 'reviews'>,
     editId?: string
   ) => Promise<boolean> | boolean | void;
+  onBulkSaveProducts?: (products: Array<Omit<Product, 'id' | 'reviews'>>) => Promise<number>;
   onQuickRestock?: (productId: string, newStock: number) => Promise<boolean> | void;
   onClearStockNotify?: (productId: string) => void;
   onDeleteProduct: (productId: string) => void;
@@ -127,6 +118,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   onAddSubcategory,
   onRemoveSubcategory,
   onSaveProduct,
+  onBulkSaveProducts,
   onQuickRestock,
   onClearStockNotify,
   onDeleteProduct,
@@ -149,6 +141,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [galleryUrl, setGalleryUrl] = useState('');
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [colorVariants, setColorVariants] = useState<ProductColorVariant[]>([]);
+  const [autoTintNewColors, setAutoTintNewColors] = useState<boolean>(true);
   const [variantUrlInputs, setVariantUrlInputs] = useState<Record<string, string>>({});
   const [uploadingVariantId, setUploadingVariantId] = useState<string>('');
   const [brokenDraftUrls, setBrokenDraftUrls] = useState<Record<string, boolean>>({});
@@ -304,9 +297,10 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
       preset &&
       colorVariants.some((c) => c.name.trim().toLowerCase() === preset.name.toLowerCase())
     ) {
-      onToast(`"${preset.name}" color already added below — upload its photos there.`, 'info');
+      onToast(`"${preset.name}" color already added below — adjust RGB or photos there.`, 'info');
       return;
     }
+    const useAuto = Boolean(autoTintNewColors && galleryImages.length > 0);
     setColorVariants((prev) => [
       ...prev,
       {
@@ -314,6 +308,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         name: preset?.name || '',
         hex: preset?.hex || '#1f2937',
         images: [],
+        ...(useAuto ? { autoTint: true } : {}),
       },
     ]);
   };
@@ -507,7 +502,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     }
 
     const missingPhotoColors = cleanVariants
-      .filter((v) => v.images.length === 0)
+      .filter((v) => v.images.length === 0 && !(v.autoTint && finalImages.length > 0))
       .map((v) => v.name);
 
     setSavingProduct(true);
@@ -852,6 +847,14 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
         </div>
       </div>
 
+      {/* Bulk Upload + Auto Margin Tool */}
+      <BulkImportPanel
+        categories={categories}
+        onUploadMedia={onUploadMedia}
+        onBulkSaveProducts={onBulkSaveProducts}
+        onToast={onToast}
+      />
+
       {/* Add / Edit Product Form */}
       <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 space-y-5">
         <div className="flex items-center justify-between">
@@ -1181,20 +1184,33 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
             <div>
               <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-brand" />
-                <span>Product Color Variants (Optional — Qikink Multi-Color Mockups)</span>
+                <span>Product Color Variants (1-Photo Auto-Color + Separate Mockups)</span>
               </span>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Ek hi product me jitne chaho color add karein (jaise Acid Black, Dark Green, Maroon, Olive) aur har color ki Front/Back photos select karein — customer color dot dabakar wahi color dekh payega!
+                Sirf 1 product photo upload karke jitne chaho color add karein — <strong>Auto-Color ON</strong> hone par customer color select karte hi kapde ka color automatic badal jayega! (Ya alag photo bhi upload kar sakte hain.)
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => handleAddColorVariant()}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Custom Color</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAutoTintNewColors((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${
+                  autoTintNewColors
+                    ? 'bg-emerald-600 text-white border-emerald-600'
+                    : 'bg-white text-slate-700 border-slate-300'
+                }`}
+              >
+                {autoTintNewColors ? '✓ Auto-Color ON' : 'Auto-Color OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddColorVariant()}
+                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Custom RGB Color</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1226,29 +1242,44 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
 
           {colorVariants.length === 0 ? (
             <p className="text-[11px] text-slate-400 italic">
-              Abhi koi alag color variant add nahi hai. Upar kisi color par click karein ya "+ Add Custom Color" dabayein.
+              Abhi koi alag color variant add nahi hai. Upar kisi color par click karein ya "+ Add Custom RGB Color" dabayein.
             </p>
           ) : (
             <div className="space-y-3">
-              {colorVariants.map((variant, vIdx) => (
+              {colorVariants.map((variant, vIdx) => {
+                const previewBaseImg =
+                  galleryImages[0] ||
+                  colorVariants.find((v) => v.images.length > 0)?.images?.[0] ||
+                  '';
+                const isAutoTintActive = Boolean(
+                  variant.autoTint && variant.images.length === 0
+                );
+                return (
                 <div
                   key={variant.id}
                   className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
-                      <input
-                        type="color"
+                      <RgbColorPickerButton
                         value={variant.hex}
-                        onChange={(e) =>
+                        colorName={variant.name}
+                        showNameInput
+                        onChange={({ hex, name }) =>
                           setColorVariants((prev) =>
                             prev.map((v) =>
-                              v.id === variant.id ? { ...v, hex: e.target.value } : v
+                              v.id === variant.id
+                                ? {
+                                    ...v,
+                                    hex,
+                                    ...(name !== undefined && name ? { name } : {}),
+                                  }
+                                : v
                             )
                           )
                         }
-                        title="Pick Swatch Color"
-                        className="w-8 h-8 rounded-lg border border-slate-300 p-0.5 bg-white cursor-pointer shrink-0"
+                        title="RGB number / Hex se color set karein"
+                        className="w-8 h-8 rounded-lg border-2 border-slate-300 shadow-inner cursor-pointer shrink-0"
                       />
                       <input
                         type="text"
@@ -1261,14 +1292,35 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           )
                         }
                         placeholder={`Color Name #${vIdx + 1} (e.g. Maroon, Acid Black)`}
-                        className="flex-1 min-w-[160px] px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg outline-none focus:border-brand"
+                        className="flex-1 min-w-[140px] px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg outline-none focus:border-brand"
                       />
-                      <span
-                        className={`text-[11px] font-bold tabular-nums ${
-                          variant.images.length === 0 ? 'text-amber-700' : 'text-emerald-700'
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setColorVariants((prev) =>
+                            prev.map((v) =>
+                              v.id === variant.id ? { ...v, autoTint: !v.autoTint } : v
+                            )
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold transition shrink-0 ${
+                          isAutoTintActive
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-400'
                         }`}
                       >
-                        {variant.images.length} photo(s)
+                        {isAutoTintActive ? '✓ Auto-Color ON' : 'Auto-Color Use'}
+                      </button>
+                      <span
+                        className={`text-[11px] font-bold tabular-nums ${
+                          variant.images.length === 0 && !isAutoTintActive
+                            ? 'text-amber-700'
+                            : 'text-emerald-700'
+                        }`}
+                      >
+                        {isAutoTintActive
+                          ? 'Live Tint'
+                          : `${variant.images.length} photo(s)`}
                       </span>
                     </div>
 
@@ -1280,16 +1332,45 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                       className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
                     >
                       <Trash2 className="w-3 h-3" />
-                      <span>Remove Color</span>
+                      <span>Remove</span>
                     </button>
                   </div>
 
-                  {variant.images.length === 0 && (
+                  {isAutoTintActive && previewBaseImg && (
+                    <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                      <div className="w-16 h-16 rounded-lg bg-white border border-slate-200 overflow-hidden shrink-0">
+                        <TintedProductImage
+                          src={previewBaseImg}
+                          tintHex={variant.hex}
+                          alt={`${variant.name || 'Color'} preview`}
+                          className="w-full h-full object-contain p-0.5"
+                        />
+                      </div>
+                      <div className="space-y-0.5">
+                        <p className="text-[11px] font-extrabold text-emerald-900">
+                          Live Auto-Color Preview ({variant.hex.toUpperCase()})
+                        </p>
+                        <p className="text-[10px] text-emerald-800 leading-snug">
+                          Customer jab <strong>{variant.name || 'is color'}</strong> dot dabayega, kapde par yehi RGB color automatic set ho jayega. Alag photo chahiye to niche upload karein.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {isAutoTintActive && !previewBaseImg && (
                     <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
                       <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                       <span>
-                        Is color ({variant.name || `#${vIdx + 1}`}) ki apni photos niche{' '}
-                        <strong>"Choose files (Front/Back)"</strong> se upload karein — warna customer ke click karne par purani/default photo hi dikhegi.
+                        Auto-Color preview ke liye upar <strong>Product Photos Gallery</strong> me kam se kam 1 photo upload karein.
+                      </span>
+                    </div>
+                  )}
+
+                  {!isAutoTintActive && variant.images.length === 0 && (
+                    <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        Is color ({variant.name || `#${vIdx + 1}`}) ke liye upar <strong>"Auto-Color Use"</strong> dabayein (same photo par color change), ya niche apni alag photos upload karein.
                       </span>
                     </div>
                   )}
@@ -1444,7 +1525,8 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                     </div>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

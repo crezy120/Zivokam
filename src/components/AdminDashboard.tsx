@@ -264,6 +264,7 @@ interface AdminDashboardProps {
     product: Omit<Product, 'id' | 'reviews'>,
     editId?: string
   ) => Promise<boolean> | boolean | void;
+  onBulkSaveProducts?: (products: Array<Omit<Product, 'id' | 'reviews'>>) => Promise<number>;
   onQuickRestock: (productId: string, newStock: number) => Promise<boolean> | void;
   onClearStockNotify?: (productId: string) => void;
   onDeleteProduct: (productId: string) => void;
@@ -1395,6 +1396,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
             onAddSubcategory={props.onAddSubcategory}
             onRemoveSubcategory={props.onRemoveSubcategory}
             onSaveProduct={props.onSaveProduct}
+            onBulkSaveProducts={props.onBulkSaveProducts}
             onQuickRestock={props.onQuickRestock}
             onClearStockNotify={props.onClearStockNotify}
             onDeleteProduct={props.onDeleteProduct}

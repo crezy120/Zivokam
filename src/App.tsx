@@ -110,6 +110,7 @@ import {
   UI_DICT,
 } from './utils/i18n';
 import { CategoryIcon, SafeImage } from './components/SafeImage';
+import { TintedProductImage } from './components/common/TintedProductImage';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
 import { PolicyModal, PolicyTabKey } from './components/PolicyModal';
@@ -3061,6 +3062,86 @@ export default function App() {
     return true;
   };
 
+  const handleBulkSaveProducts = async (
+    drafts: Array<Omit<Product, 'id' | 'reviews'>>
+  ): Promise<number> => {
+    if (!drafts.length) return 0;
+    cloudPullEpochRef.current += 1;
+    const baseTs = Date.now();
+    const createdProducts: Product[] = drafts.map((draft, idx) => {
+      const cleanVariants = normalizeColorVariants(draft.color_variants);
+      return {
+        ...draft,
+        id: `zv-prod-${baseTs}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        images: normalizeImageList(draft.images),
+        color_variants: cleanVariants,
+        reviews: [],
+      };
+    });
+
+    const expiry = Date.now() + 25_000;
+    createdProducts.forEach((p) => {
+      pendingSavedProductsRef.current.set(p.id, {
+        product: p,
+        expiresAt: expiry,
+      });
+    });
+
+    const nextVariantsMap: ProductVariantsMap = { ...productVariantsMap };
+    let variantsChanged = false;
+    createdProducts.forEach((p) => {
+      if (p.color_variants && p.color_variants.length > 0) {
+        nextVariantsMap[p.id] = p.color_variants;
+        variantsChanged = true;
+      }
+    });
+    if (variantsChanged) {
+      setProductVariantsMap(nextVariantsMap);
+    }
+
+    setProducts((prev) => [...createdProducts, ...prev]);
+
+    if (sbClientRef.current) {
+      try {
+        const dbRows = createdProducts.map((p) => toDbProduct(p));
+        const { error } = await sbClientRef.current.from('zivora_products').upsert(dbRows);
+        if (error) throw error;
+        if (variantsChanged) {
+          await syncStoreStateToCloud(
+            categories,
+            coupons,
+            settings,
+            lifecycleConfig,
+            tickets,
+            visitedCustomers,
+            returnRequests,
+            orderTrackingMap,
+            customerAddresses,
+            stockNotifyRequests,
+            nextVariantsMap
+          );
+        }
+        setCloudError('');
+        showToast(
+          `${createdProducts.length} product(s) ek saath publish & Cloud sync ho gaye!`,
+          'success'
+        );
+        return createdProducts.length;
+      } catch (err) {
+        const msg = extractSupabaseError(err);
+        setCloudError(msg);
+        showToast(
+          `Local save ho gaya, lekin Cloud sync me error: ${msg}`,
+          'error'
+        );
+        return createdProducts.length;
+      }
+    }
+
+    showToast(`${createdProducts.length} product(s) ek saath publish ho gaye!`, 'success');
+    return createdProducts.length;
+  };
+
   const handleQuickRestock = async (productId: string, newStock: number): Promise<boolean> => {
     const cleanStock = Math.max(0, Math.round(Number(newStock) || 0));
     const target = products.find((p) => p.id === productId);
@@ -4814,6 +4895,7 @@ export default function App() {
             syncStoreStateToCloud(nextCats);
           }}
           onSaveProduct={handleSaveProduct}
+          onBulkSaveProducts={handleBulkSaveProducts}
           onQuickRestock={handleQuickRestock}
           onClearStockNotify={handleClearStockNotify}
           onDeleteProduct={handleDeleteProduct}
@@ -5344,18 +5426,28 @@ export default function App() {
         <section
           className={`relative overflow-hidden rounded-2xl sm:rounded-3xl text-white shadow-xl border border-slate-800 ${
             displaySettings.heroBgImg?.trim()
-              ? `flex items-center min-h-[182px] sm:min-h-[300px] lg:min-h-[410px]`
+              ? 'flex items-center'
               : ''
           }`}
           style={{
             backgroundColor: displaySettings.heroBgColor || '#0f172a',
-            backgroundImage: displaySettings.heroBgImg?.trim()
-              ? undefined
-              : `linear-gradient(135deg, ${displaySettings.heroBgColor || '#0f172a'} 0%, #1e293b 55%, ${displaySettings.heroBgColor || '#0f172a'} 100%)`,
+            ...(displaySettings.heroBgImg?.trim()
+              ? { aspectRatio: String(Math.max(1.2, Math.min(4.0, heroBgRatio || 2.5))) }
+              : {
+                  backgroundImage: `linear-gradient(135deg, ${displaySettings.heroBgColor || '#0f172a'} 0%, #1e293b 55%, ${displaySettings.heroBgColor || '#0f172a'} 100%)`,
+                }),
           }}
         >
           {displaySettings.heroBgImg?.trim() ? (
             <>
+              {/* Subtle blurred backdrop fills any extra vertical space on narrow phones with zero harsh bars */}
+              <img
+                src={displaySettings.heroBgImg.trim()}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover object-center blur-2xl opacity-45 scale-110 pointer-events-none"
+              />
+              {/* Sharp foreground banner image always shows 100% uncropped on mobile & desktop */}
               <img
                 src={displaySettings.heroBgImg.trim()}
                 alt={displaySettings.storeName}
@@ -5364,13 +5456,9 @@ export default function App() {
                   const h = e.currentTarget.naturalHeight;
                   if (w > 0 && h > 0) setHeroBgRatio(w / h);
                 }}
-                className={`absolute inset-0 w-full h-full pointer-events-none ${
-                  heroBgRatio >= 2.0
-                    ? 'object-cover object-right lg:object-center'
-                    : 'object-cover object-center'
-                }`}
+                className="absolute inset-0 w-full h-full object-contain object-center pointer-events-none"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/95 via-slate-950/60 to-transparent pointer-events-none" />
+              <div className="absolute inset-0 bg-gradient-to-r from-slate-950/92 via-slate-950/50 via-45% to-transparent pointer-events-none" />
             </>
           ) : (
             <div
@@ -5384,7 +5472,7 @@ export default function App() {
           <div
             className={`relative z-10 w-full grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-6 items-center ${
               displaySettings.heroBgImg?.trim()
-                ? 'p-2.5 sm:p-8 lg:p-10'
+                ? 'p-2.5 sm:p-6 lg:p-10'
                 : 'p-4 sm:p-8 lg:p-10'
             }`}
           >
@@ -5393,7 +5481,7 @@ export default function App() {
                 displaySettings.heroImg
                   ? 'lg:col-span-7 space-y-2 sm:space-y-4'
                   : displaySettings.heroBgImg?.trim()
-                  ? 'w-[52%] sm:w-[56%] lg:w-full lg:max-w-2xl lg:col-span-12 space-y-1.5 sm:space-y-3.5 lg:space-y-4'
+                  ? 'w-[54%] sm:w-[52%] lg:w-[50%] lg:max-w-xl lg:col-span-12 space-y-1.5 sm:space-y-3 lg:space-y-4'
                   : 'lg:col-span-12 space-y-3 sm:space-y-4'
               }`}
             >
@@ -5525,11 +5613,11 @@ export default function App() {
 
             {displaySettings.heroImg && (
               <div className="lg:col-span-5">
-                <div className="rounded-2xl overflow-hidden border border-white/15 bg-white/5 shadow-xl aspect-[4/3]">
+                <div className="rounded-2xl overflow-hidden border border-white/15 bg-slate-950/40 shadow-xl flex items-center justify-center">
                   <SafeImage
                     src={displaySettings.heroImg}
                     alt={displaySettings.storeName}
-                    className="w-full h-full object-cover"
+                    className="w-full h-auto max-h-[380px] object-contain"
                   />
                 </div>
               </div>
@@ -5822,7 +5910,15 @@ export default function App() {
                 const activeColorId = cardActiveColorIdMap[p.id] || variants[0]?.id || '';
                 const activeVariant =
                   variants.find((v) => v.id === activeColorId) || variants[0] || null;
-                const cardDisplayImage = activeVariant?.images?.[0] || p.images?.[0];
+                const firstRealVariantImg =
+                  variants.find((v) => v.images && v.images.length > 0)?.images?.[0] || '';
+                const cardDisplayImage =
+                  activeVariant?.images?.[0] || p.images?.[0] || firstRealVariantImg;
+                const cardTintHex =
+                  activeVariant?.autoTint &&
+                  (!activeVariant.images || activeVariant.images.length === 0)
+                    ? activeVariant.hex
+                    : null;
                 const openProductWithColor = () => {
                   setSelectedProductInitialColorId(activeVariant?.id || '');
                   setSelectedProduct(p);
@@ -5836,9 +5932,10 @@ export default function App() {
                       onClick={openProductWithColor}
                       className="relative aspect-square bg-white border-b border-slate-100 overflow-hidden cursor-pointer"
                     >
-                      <SafeImage
-                        key={cardDisplayImage || 'card-img'}
+                      <TintedProductImage
+                        key={`${cardDisplayImage || 'card-img'}-${cardTintHex || 'orig'}`}
                         src={cardDisplayImage}
+                        tintHex={cardTintHex}
                         alt={p.title}
                         fallbackLabel={p.title}
                         className="w-full h-full object-contain p-2 group-hover:scale-105 transition-transform duration-300"

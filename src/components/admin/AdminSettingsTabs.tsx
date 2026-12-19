@@ -1169,10 +1169,16 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
               <>
                 <img
                   src={draft.heroBgImg.trim()}
-                  alt="Hero Background Preview"
-                  className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover object-center blur-xl opacity-45 scale-110 pointer-events-none"
                 />
-                <div className="absolute inset-0 bg-gradient-to-r from-slate-950/85 via-slate-900/70 to-slate-950/50 pointer-events-none" />
+                <img
+                  src={draft.heroBgImg.trim()}
+                  alt="Hero Background Preview"
+                  className="absolute inset-0 w-full h-full object-contain object-center pointer-events-none"
+                />
+                <div className="absolute inset-0 bg-gradient-to-r from-slate-950/88 via-slate-900/50 via-45% to-transparent pointer-events-none" />
               </>
             )}
             <div className="relative z-10 flex items-center justify-between gap-4">
@@ -1187,7 +1193,7 @@ export const AdminStoreEditorTab: React.FC<AdminStoreEditorTabProps> = ({
                 <img
                   src={draft.heroImg.trim()}
                   alt="Hero Side Preview"
-                  className="w-16 h-12 rounded-lg object-cover border border-white/25 shrink-0"
+                  className="w-20 h-14 rounded-lg object-contain bg-slate-950/40 border border-white/25 shrink-0"
                 />
               )}
             </div>
