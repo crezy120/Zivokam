@@ -403,6 +403,33 @@ EXCEPTION WHEN OTHERS THEN
   NULL;
 END $$;
 
+CREATE TABLE IF NOT EXISTS zivora_link_clicks (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL CHECK (char_length(device_id) <= 80),
+  event_type TEXT NOT NULL CHECK (event_type IN ('store_visit','product_view','seller_link_visit','seller_cta_click','seller_register_submit')),
+  source TEXT NOT NULL DEFAULT 'direct' CHECK (char_length(source) <= 40),
+  path TEXT NOT NULL DEFAULT '/' CHECK (char_length(path) <= 180),
+  target_id TEXT NOT NULL DEFAULT '' CHECK (char_length(target_id) <= 120),
+  target_label TEXT NOT NULL DEFAULT '' CHECK (char_length(target_label) <= 180),
+  device_type TEXT NOT NULL DEFAULT 'mobile' CHECK (device_type IN ('mobile','desktop','tablet')),
+  is_new_device BOOLEAN NOT NULL DEFAULT false,
+  referrer TEXT NOT NULL DEFAULT '' CHECK (char_length(referrer) <= 160),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_zivora_link_clicks_created_at ON zivora_link_clicks (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_zivora_link_clicks_device_id ON zivora_link_clicks (device_id);
+
+ALTER TABLE zivora_link_clicks ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow Public Insert Link Clicks" ON zivora_link_clicks;
+CREATE POLICY "Allow Public Insert Link Clicks" ON zivora_link_clicks FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Allow Read Link Clicks" ON zivora_link_clicks;
+CREATE POLICY "Allow Read Link Clicks" ON zivora_link_clicks FOR SELECT USING (true);
+
+GRANT SELECT, INSERT ON TABLE public.zivora_link_clicks TO anon, authenticated;
+
 NOTIFY pgrst, 'reload schema';`;
 
 export const STORAGE_BUCKET_SQL = `INSERT INTO storage.buckets (id, name, public)

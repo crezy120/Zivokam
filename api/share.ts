@@ -170,14 +170,25 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
   const origin = getRequestOrigin(req);
   const reqUrl = new URL(req.url || '/', origin);
+  const pageKind = (reqUrl.searchParams.get('page') || '').trim().toLowerCase();
+  const isSellerPage = pageKind === 'sell';
   const rawId =
     reqUrl.searchParams.get('id') ||
     reqUrl.searchParams.get('product') ||
     '';
-  const productId = rawId.trim().slice(0, 120);
+  const productId = isSellerPage ? '' : rawId.trim().slice(0, 120);
   const wantImage = reqUrl.searchParams.get('img') === '1';
 
-  const { product, firstImage } = await fetchProductFromSupabase(productId);
+  // Preserve safe attribution params when forwarding browsers into the SPA
+  const forwardParams = new URLSearchParams();
+  for (const key of ['src', 'utm_source', 'utm_medium', 'utm_campaign', 'fbclid', 'igshid', 'gclid']) {
+    const val = (reqUrl.searchParams.get(key) || '').trim();
+    if (val) forwardParams.set(key, val.slice(0, 120));
+  }
+
+  const { product, firstImage } = isSellerPage
+    ? { product: null, firstImage: '' }
+    : await fetchProductFromSupabase(productId);
 
   // Binary image endpoint when a product photo is stored as base64 data URI
   if (wantImage) {
@@ -205,8 +216,16 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  const redirectPath = productId ? `/?product=${encodeURIComponent(productId)}` : '/';
-  const canonicalShareUrl = productId
+  if (isSellerPage) {
+    forwardParams.set('sell', '1');
+  } else if (productId) {
+    forwardParams.set('product', productId);
+  }
+  const qs = forwardParams.toString();
+  const redirectPath = qs ? `/?${qs}` : '/';
+  const canonicalShareUrl = isSellerPage
+    ? `${origin}/sell`
+    : productId
     ? `${origin}/p/${encodeURIComponent(productId)}`
     : `${origin}/`;
 
@@ -214,7 +233,11 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   let ogDesc = DEFAULT_DESC;
   let ogImage = `${origin}/pwa-512x512.png`;
 
-  if (product) {
+  if (isSellerPage) {
+    ogTitle = `Become a Seller on ${DEFAULT_SITE_NAME} — Free Registration & Pan-India Orders`;
+    ogDesc =
+      'List sarees, kurtis, footwear, watches, bags, home & kitchen, beauty and electronics on ZIVOKAM. Free setup, COD orders & direct UPI/Bank payouts.';
+  } else if (product) {
     const cleanTitle = String(product.title || '').trim() || DEFAULT_SITE_NAME;
     const priceNum = Math.round(Number(product.price) || 0);
     const mrpNum = Math.round(Number(product.mrp) || 0);

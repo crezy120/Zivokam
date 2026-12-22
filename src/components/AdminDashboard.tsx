@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   AlertTriangle,
   ArrowDown,
@@ -65,6 +66,7 @@ import { AdminReturnsTab } from './admin/AdminReturnsTab';
 import { AdminReviewsTab } from './admin/AdminReviewsTab';
 import { AdminSellerSection, AdminSellersTab } from './admin/AdminSellersTab';
 import { AdminReferralsTab } from './admin/AdminReferralsTab';
+import { AdminAnalyticsTab } from './admin/AdminAnalyticsTab';
 import {
   AdminCouponsTab,
   AdminCustomersTab,
@@ -160,6 +162,7 @@ export const AdminPassModal: React.FC<AdminPassModalProps> = ({
  * ========================= */
 export type AdminTabKey =
   | 'orders'
+  | 'analytics'
   | 'sellers'
   | 'products'
   | 'reviews'
@@ -192,6 +195,7 @@ interface AdminDashboardProps {
   sellerHelpTickets: SellerHelpTicket[];
   supabaseUrl: string;
   supabaseKey: string;
+  supabaseClient?: SupabaseClient | null;
   cloudConnected: boolean;
   cloudError: string;
   onExit: () => void;
@@ -786,6 +790,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
 
   const tabs: Array<{ key: AdminTabKey; label: string }> = [
     { key: 'orders', label: 'Orders & Excel Export' },
+    { key: 'analytics', label: 'Link Clicks & Traffic' },
     {
       key: 'sellers',
       label:
@@ -1337,6 +1342,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
             onDeleteOrder={props.onDeleteOrder}
             onOpenInvoice={props.onOpenInvoice}
             onJumpToReturns={() => setActiveTab('returns')}
+            onToast={props.onToast}
+          />
+        )}
+
+        {activeTab === 'analytics' && (
+          <AdminAnalyticsTab
+            supabaseClient={props.supabaseClient || null}
+            cloudConnected={props.cloudConnected}
+            storeName={props.settings.storeName}
+            sellerCount={props.sellers.length}
             onToast={props.onToast}
           />
         )}

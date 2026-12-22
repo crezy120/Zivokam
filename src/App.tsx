@@ -121,6 +121,11 @@ import { AdminDashboard, AdminPassModal } from './components/AdminDashboard';
 import { SellerPortalModal } from './components/SellerPortalModal';
 import { buildSupportLinks, SupportChooserModal } from './components/SupportChooserModal';
 import { initMetaPixel, trackMetaEvent } from './utils/metaPixel';
+import {
+  buildTrackedSellerUrl,
+  setSelfDeviceExcluded,
+  trackLinkEvent,
+} from './utils/linkAnalytics';
 import { RichHighlightText } from './utils/richText';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
@@ -673,6 +678,75 @@ export default function App() {
   }, [lang, showToast, user?.phone]);
 
   const handledDeepLinkRef = useRef(false);
+  const handledSellDeepLinkRef = useRef(false);
+  const trackedInitialVisitRef = useRef(false);
+  const lastTrackedProductIdRef = useRef<string>('');
+
+  // Auto-open Become a Seller portal when arriving via /sell, ?sell=1, or #sell
+  useEffect(() => {
+    if (handledSellDeepLinkRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const isSellPath = /^\/sell\/?$/i.test(window.location.pathname);
+    const isSellQuery = params.get('sell') === '1' || params.get('sell') === 'true';
+    const isSellHash = (window.location.hash || '').toLowerCase() === '#sell';
+    if (isSellPath || isSellQuery || isSellHash) {
+      handledSellDeepLinkRef.current = true;
+      setSellerPortalOpen(true);
+    }
+  }, []);
+
+  // Track unique-device visit once Supabase connection has had a chance to initialize
+  useEffect(() => {
+    if (trackedInitialVisitRef.current) return;
+    const fireVisit = () => {
+      if (trackedInitialVisitRef.current) return;
+      trackedInitialVisitRef.current = true;
+      const params = new URLSearchParams(window.location.search);
+      const isSellPath = /^\/sell\/?$/i.test(window.location.pathname);
+      const isSellQuery = params.get('sell') === '1' || params.get('sell') === 'true';
+      const isSellHash = (window.location.hash || '').toLowerCase() === '#sell';
+      if (isSellPath || isSellQuery || isSellHash) {
+        void trackLinkEvent({
+          eventType: 'seller_link_visit',
+          path: '/sell',
+          targetLabel: 'Become a Seller (/sell)',
+          supabaseClient: sbClientRef.current,
+        });
+      } else {
+        void trackLinkEvent({
+          eventType: 'store_visit',
+          path: window.location.pathname || '/',
+          targetLabel: 'Store Homepage',
+          supabaseClient: sbClientRef.current,
+        });
+      }
+    };
+    if (cloudConnected) {
+      fireVisit();
+      return;
+    }
+    const timer = window.setTimeout(fireVisit, 1800);
+    return () => window.clearTimeout(timer);
+  }, [cloudConnected]);
+
+  // Track product opens (from /p/:id link clicks OR storefront card clicks)
+  useEffect(() => {
+    const pid = selectedProduct?.id ? String(selectedProduct.id) : '';
+    if (!pid) {
+      lastTrackedProductIdRef.current = '';
+      return;
+    }
+    if (lastTrackedProductIdRef.current === pid) return;
+    lastTrackedProductIdRef.current = pid;
+    void trackLinkEvent({
+      eventType: 'product_view',
+      targetId: pid,
+      targetLabel: selectedProduct?.title || pid,
+      path: `/p/${encodeURIComponent(pid)}`,
+      supabaseClient: sbClientRef.current,
+    });
+  }, [selectedProduct?.id, selectedProduct?.title]);
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sharedSellerId = params.get('seller');
@@ -3372,6 +3446,13 @@ export default function App() {
       productVariantsMap,
       { sellers: nextSellers }
     );
+    void trackLinkEvent({
+      eventType: 'seller_register_submit',
+      targetId: newSeller.id,
+      targetLabel: `${newSeller.shopName} (${newSeller.categoryFocus})`,
+      path: '/sell',
+      supabaseClient: sbClientRef.current,
+    });
     showToast('Seller application submitted! Pending Admin approval.', 'success');
     return newSeller;
   };
@@ -4823,6 +4904,7 @@ export default function App() {
           sellerHelpTickets={sellerHelpTickets}
           supabaseUrl={supabaseUrl}
           supabaseKey={supabaseKey}
+          supabaseClient={sbClientRef.current}
           cloudConnected={cloudConnected}
           cloudError={cloudError}
           onExit={() => setAdminMode(false)}
@@ -5265,7 +5347,15 @@ export default function App() {
             {marketplaceConfig.enabled && (
               <button
                 type="button"
-                onClick={() => setSellerPortalOpen(true)}
+                onClick={() => {
+                  void trackLinkEvent({
+                    eventType: 'seller_cta_click',
+                    targetLabel: 'Header Become a Seller',
+                    path: '/sell',
+                    supabaseClient: sbClientRef.current,
+                  });
+                  setSellerPortalOpen(true);
+                }}
                 className="hidden md:flex px-3 py-2 rounded-xl border border-slate-300 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs sm:text-sm font-bold items-center gap-1.5 transition whitespace-nowrap"
               >
                 <Store className="w-4 h-4 shrink-0" />
@@ -5306,7 +5396,15 @@ export default function App() {
             {marketplaceConfig.enabled && (
               <button
                 type="button"
-                onClick={() => setSellerPortalOpen(true)}
+                onClick={() => {
+                  void trackLinkEvent({
+                    eventType: 'seller_cta_click',
+                    targetLabel: 'Mobile Bar Become a Seller',
+                    path: '/sell',
+                    supabaseClient: sbClientRef.current,
+                  });
+                  setSellerPortalOpen(true);
+                }}
                 className="flex-1 min-w-0 justify-center px-2.5 py-1.5 rounded-xl border border-slate-300 bg-slate-900 hover:bg-slate-800 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
               >
                 <Store className="w-3.5 h-3.5 shrink-0" />
@@ -5835,6 +5933,94 @@ export default function App() {
           </div>
         )}
 
+        {/* Become a Seller Recruitment Banner (Multi-Category Focus) */}
+        {marketplaceConfig.enabled && activeSellerFilter === 'ALL' && (
+          <section className="rounded-2xl bg-slate-900 border border-slate-800 text-white p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-2 max-w-2xl">
+              <div className="flex items-center gap-2 text-amber-300 text-[11px] font-extrabold uppercase tracking-wider">
+                <Store className="w-4 h-4 shrink-0" />
+                <span>
+                  {lang === 'hi'
+                    ? `${displaySettings.storeName} पर अपनी दुकान खोलें — बिल्कुल फ्री`
+                    : `Sell Across Every Category on ${displaySettings.storeName}`}
+                </span>
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight text-white">
+                {lang === 'hi'
+                  ? 'सिर्फ टी-शर्ट ही नहीं — साड़ी, कुर्ती, जूते, वॉच, बैग, किचन, ब्यूटी और इलेक्ट्रॉनिक्स बेचें!'
+                  : 'List Sarees, Kurtis, Footwear, Watches, Bags, Home, Beauty & Electronics'}
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-300 pt-0.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  {lang === 'hi' ? 'फ्री सेलर रजिस्ट्रेशन' : 'Free Shop Setup'}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Truck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  {lang === 'hi' ? 'ऑल-इंडिया ऑर्डर और COD' : 'Pan-India COD & Orders'}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  {lang === 'hi' ? 'सीधा UPI / बैंक पेआउट' : 'Direct UPI / Bank Payouts'}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  void trackLinkEvent({
+                    eventType: 'seller_cta_click',
+                    targetLabel: 'Homepage Seller Banner',
+                    path: '/sell',
+                    supabaseClient: sbClientRef.current,
+                  });
+                  setSellerPortalOpen(true);
+                }}
+                className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 transition shadow-sm"
+              >
+                <Store className="w-4 h-4 shrink-0" />
+                <span>
+                  {activeSeller
+                    ? lang === 'hi'
+                      ? 'सेलर डैशबोर्ड खोलें'
+                      : 'Open Seller Dashboard'
+                    : lang === 'hi'
+                    ? 'फ्री में सेलर बनें'
+                    : 'Start Selling Free'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const url = buildTrackedSellerUrl('whatsapp');
+                  void shareWithFriend({
+                    title: `Become a Seller on ${displaySettings.storeName}`,
+                    text: `Apni dukaan ya wholesale products ${displaySettings.storeName} par list karein — Free Registration, Pan-India Orders & Direct Payouts!`,
+                    url,
+                  }).then((res) => {
+                    if (res === 'copied') {
+                      showToast(
+                        lang === 'hi'
+                          ? 'सेलर इनवाइट लिंक कॉपी हो गया!'
+                          : 'Seller invite link copied!',
+                        'success'
+                      );
+                    }
+                  });
+                }}
+                className="px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 transition"
+                title="Share Become a Seller Link"
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'hi' ? 'लिंक शेयर करें' : 'Invite Sellers'}</span>
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* Product Grid Section */}
         <section id="catalog-section" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -6327,7 +6513,15 @@ export default function App() {
             {marketplaceConfig.enabled && (
               <button
                 type="button"
-                onClick={() => setSellerPortalOpen(true)}
+                onClick={() => {
+                  void trackLinkEvent({
+                    eventType: 'seller_cta_click',
+                    targetLabel: 'Footer Become a Seller',
+                    path: '/sell',
+                    supabaseClient: sbClientRef.current,
+                  });
+                  setSellerPortalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 text-amber-300 hover:underline font-bold pt-0.5"
               >
                 <Store className="w-3.5 h-3.5" />
@@ -6671,8 +6865,9 @@ export default function App() {
         onClose={() => setAdminPassModalOpen(false)}
         onUnlock={() => {
           setAdminPassModalOpen(false);
+          setSelfDeviceExcluded(true);
           setAdminMode(true);
-          showToast('Welcome to ZIVOKAM Admin Dashboard', 'success');
+          showToast('Welcome to ZIVOKAM Admin Dashboard (Your device excluded from click stats)', 'success');
         }}
         onToast={showToast}
       />
