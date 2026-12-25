@@ -67,14 +67,20 @@ GRANT SELECT, INSERT ON TABLE public.zivora_link_clicks TO anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';`;
 
-const BOT_UA_REGEX =
-  /bot|crawler|spider|preview|facebookexternalhit|facebot|whatsapp|twitterbot|telegrambot|slackbot|linkedinbot|pinterest|discordbot|headlesschrome/i;
+// Block only true headless link-preview crawlers, NEVER real mobile in-app WebViews (WhatsApp/Instagram/Facebook/Telegram)
+const REAL_CRAWLER_REGEX =
+  /facebookexternalhit|facebot|twitterbot|slackbot|linkedinbot|pinterestbot|discordbot|googlebot|bingbot|yandexbot|duckduckbot|headlesschrome|phantomjs|puppeteer|playwright/i;
+const RAW_PREVIEW_BOT_REGEX = /^(WhatsApp|TelegramBot|curl|wget|python-requests)\//i;
 
 const recentSessionDedup = new Map<string, number>();
 
 export function isBotUserAgent(): boolean {
   if (typeof navigator === 'undefined') return true;
-  return BOT_UA_REGEX.test(navigator.userAgent || '');
+  const ua = String(navigator.userAgent || '').trim();
+  if (!ua) return true;
+  if (RAW_PREVIEW_BOT_REGEX.test(ua)) return true;
+  if (REAL_CRAWLER_REGEX.test(ua)) return true;
+  return false;
 }
 
 export function detectDeviceType(): 'mobile' | 'desktop' | 'tablet' {
@@ -200,7 +206,30 @@ export interface TrackEventOptions {
   path?: string;
   sourceOverride?: TrafficSource;
   supabaseClient?: SupabaseClient | null;
+  supabaseUrl?: string;
+  supabaseKey?: string;
   forceIgnoreExclude?: boolean;
+}
+
+function resolveSupabaseRestCreds(
+  explicitUrl?: string,
+  explicitKey?: string
+): { url: string; key: string } {
+  const envUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
+  const envKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  let storedUrl = '';
+  let storedKey = '';
+  try {
+    storedUrl = localStorage.getItem('zivora_sb_url') || '';
+    storedKey = localStorage.getItem('zivora_sb_key') || '';
+  } catch {
+    // Ignore storage read errors
+  }
+  const url = String(explicitUrl || envUrl || storedUrl || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const key = String(explicitKey || envKey || storedKey || '').trim();
+  return { url, key };
 }
 
 export async function trackLinkEvent(opts: TrackEventOptions): Promise<void> {
@@ -212,7 +241,7 @@ export async function trackLinkEvent(opts: TrackEventOptions): Promise<void> {
   const now = Date.now();
   const prevTs = recentSessionDedup.get(dedupKey) || 0;
   // Prevent React StrictMode / rapid re-renders from double-counting the same action
-  if (now - prevTs < 5000) return;
+  if (now - prevTs < 4000) return;
   recentSessionDedup.set(dedupKey, now);
 
   const dg = getDeviceGuardState();
@@ -244,6 +273,27 @@ export async function trackLinkEvent(opts: TrackEventOptions): Promise<void> {
   };
 
   saveLocalEvent(record);
+
+  // Instant keepalive REST POST works immediately on load and even if visitor closes tab right away
+  const { url: sbUrl, key: sbKey } = resolveSupabaseRestCreds(opts.supabaseUrl, opts.supabaseKey);
+  if (sbUrl && sbKey) {
+    try {
+      await fetch(`${sbUrl}/rest/v1/zivora_link_clicks`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          apikey: sbKey,
+          Authorization: `Bearer ${sbKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify(record),
+      });
+      return;
+    } catch {
+      // Fall through to Supabase JS client fallback below
+    }
+  }
 
   if (opts.supabaseClient) {
     try {
