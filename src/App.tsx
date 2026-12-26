@@ -2190,6 +2190,24 @@ export default function App() {
           .from('zivora_orders')
           .insert(toDbOrder(newOrder));
         if (ordErr) throw ordErr;
+        // Fire closed-app loud phone alert via server route (never blocks checkout)
+        void fetch('/api/notify-order', {
+          method: 'POST',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            orderId: newOrder.id,
+            customerName: newOrder.customer_name,
+            customerPhone: newOrder.customer_phone,
+            total: newOrder.total,
+            paymentMode: newOrder.payment_mode,
+            city: structuredAddress.city || '',
+            itemsSummary: newOrder.items
+              .map((it) => `${it.title} x${it.qty}`)
+              .join(', ')
+              .slice(0, 150),
+          }),
+        }).catch(() => {});
         if (changedProducts.length > 0) {
           const stockResults = await Promise.all(
             changedProducts.map((cp) =>
