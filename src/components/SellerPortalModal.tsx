@@ -31,6 +31,7 @@ import {
   MessageSquare,
   Package,
   PackageCheck,
+  Palette,
   PhoneCall,
   Plus,
   Printer,
@@ -54,6 +55,7 @@ import {
   MarketplaceConfig,
   OrderRecord,
   Product,
+  ProductColorVariant,
   SellerAccount,
   SellerCategoryRequest,
   SellerHelpTicket,
@@ -65,12 +67,16 @@ import {
   calculateSellerPayoutBreakdown,
   compressProductPhotoToDataUrl,
   computeSellerWalletSummary,
+  decodeProductSpec,
   downloadCsvFile,
+  encodeProductSpec,
   formatDateTimeIN,
   getEffectiveSellerCommissionPct,
   getFulfillmentKey,
   getSellerItemsInOrder,
   getSellerTicketThread,
+  normalizeColorVariants,
+  normalizeImageList,
   parseProductImageUrls,
   shareWithFriend,
 } from '../utils/vault';
@@ -85,8 +91,24 @@ import {
   SELLER_RING_STORAGE_KEY,
   unlockAudioEngine,
 } from '../utils/soundAlerts';
+import { APPAREL_COLOR_PRESETS } from '../utils/garmentColor';
+import { RgbColorPickerButton } from './common/RgbColorPicker';
+import { TintedProductImage } from './common/TintedProductImage';
 import { SafeImage } from './SafeImage';
 import { UpiQrCode } from './UpiQrCode';
+
+const SELLER_DEFAULT_SPEC_LABELS = {
+  s1: 'Material / Fabric',
+  s2: 'Fit / Dimensions',
+  s3: 'Wash & Care Instructions',
+};
+
+const SELLER_SPEC_HEADING_PRESETS: Array<{ name: string; s1: string; s2: string; s3: string }> = [
+  { name: 'Fashion', s1: 'Material / Fabric', s2: 'Fit / Dimensions', s3: 'Wash & Care Instructions' },
+  { name: 'Electronics', s1: 'Model / Power', s2: 'Battery / Warranty', s3: 'Box Contents' },
+  { name: 'Beauty & Care', s1: 'Key Ingredients', s2: 'Skin / Hair Type', s3: 'How to Use / Expiry' },
+  { name: 'Home & Kitchen', s1: 'Material', s2: 'Size / Capacity', s3: 'Usage & Care' },
+];
 
 const INDIAN_STATES = [
   'Andhra Pradesh',
@@ -167,6 +189,8 @@ interface SellerPortalModalProps {
     pickupPincode: string;
     upiId: string;
     bankDetails: string;
+    bankAccountNumber?: string;
+    bankIfscCode?: string;
     gstOrPan: string;
     panCardDocUrl?: string;
     categoryFocus: string;
@@ -190,6 +214,8 @@ interface SellerPortalModalProps {
       pickupPincode: string;
       upiId: string;
       bankDetails: string;
+      bankAccountNumber?: string;
+      bankIfscCode?: string;
       gstOrPan: string;
       panCardDocUrl?: string;
       categoryFocus: string;
@@ -305,7 +331,8 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
   const [pickupState, setPickupState] = useState('');
   const [pickupPincode, setPickupPincode] = useState('');
   const [upiId, setUpiId] = useState('');
-  const [bankDetails, setBankDetails] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankIfscCode, setBankIfscCode] = useState('');
   const [gstOrPan, setGstOrPan] = useState('');
   const [panCardDocUrl, setPanCardDocUrl] = useState('');
   const [uploadingPan, setUploadingPan] = useState(false);
@@ -354,9 +381,17 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
   const [prodMaterial, setProdMaterial] = useState('');
   const [prodDimensions, setProdDimensions] = useState('');
   const [prodCare, setProdCare] = useState('');
+  const [prodSpec1Label, setProdSpec1Label] = useState(SELLER_DEFAULT_SPEC_LABELS.s1);
+  const [prodSpec2Label, setProdSpec2Label] = useState(SELLER_DEFAULT_SPEC_LABELS.s2);
+  const [prodSpec3Label, setProdSpec3Label] = useState(SELLER_DEFAULT_SPEC_LABELS.s3);
   const [prodDesc, setProdDesc] = useState('');
+  const [prodReturnPolicy, setProdReturnPolicy] = useState('');
   const [prodImages, setProdImages] = useState<string[]>([]);
   const [prodUrlInput, setProdUrlInput] = useState('');
+  const [prodColorVariants, setProdColorVariants] = useState<ProductColorVariant[]>([]);
+  const [prodAutoTintNewColors, setProdAutoTintNewColors] = useState(true);
+  const [prodVariantUrlInputs, setProdVariantUrlInputs] = useState<Record<string, string>>({});
+  const [uploadingProdVariantId, setUploadingProdVariantId] = useState('');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savingProd, setSavingProd] = useState(false);
 
@@ -383,7 +418,8 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
   const [rePickupState, setRePickupState] = useState('');
   const [rePickupPincode, setRePickupPincode] = useState('');
   const [reUpiId, setReUpiId] = useState('');
-  const [reBankDetails, setReBankDetails] = useState('');
+  const [reBankAccountNumber, setReBankAccountNumber] = useState('');
+  const [reBankIfscCode, setReBankIfscCode] = useState('');
   const [reGstOrPan, setReGstOrPan] = useState('');
   const [rePanCardDocUrl, setRePanCardDocUrl] = useState('');
   const [reUploadingPan, setReUploadingPan] = useState(false);
@@ -415,7 +451,17 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
     setRePickupState(activeSeller.pickupState || '');
     setRePickupPincode(activeSeller.pickupPincode || '');
     setReUpiId(activeSeller.upiId || '');
-    setReBankDetails(activeSeller.bankDetails || '');
+    const legacyBank = activeSeller.bankDetails || '';
+    const parsedAcc =
+      activeSeller.bankAccountNumber ||
+      legacyBank.match(/(?:A\/C|ACC|Account)?\s*[:#]?\s*([0-9]{9,18})/i)?.[1] ||
+      '';
+    const parsedIfsc =
+      activeSeller.bankIfscCode ||
+      legacyBank.match(/\b([A-Z]{4}0[A-Z0-9]{6})\b/i)?.[1]?.toUpperCase() ||
+      '';
+    setReBankAccountNumber(parsedAcc);
+    setReBankIfscCode(parsedIfsc);
     setReGstOrPan(activeSeller.gstOrPan || '');
     setRePanCardDocUrl(activeSeller.panCardDocUrl || '');
     setReCategoryFocus(activeSeller.categoryFocus || categories[0]?.name || 'General');
@@ -633,15 +679,24 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
     setProdStock('25');
     setProdWeight('350');
     setProdSizes('');
+    setProdSpec1Label(SELLER_DEFAULT_SPEC_LABELS.s1);
     setProdMaterial('');
+    setProdSpec2Label(SELLER_DEFAULT_SPEC_LABELS.s2);
     setProdDimensions('');
+    setProdSpec3Label(SELLER_DEFAULT_SPEC_LABELS.s3);
     setProdCare('');
     setProdDesc('');
+    setProdReturnPolicy('');
     setProdImages([]);
     setProdUrlInput('');
+    setProdColorVariants([]);
+    setProdVariantUrlInputs({});
   };
 
   const openEditSellerProduct = (p: Product) => {
+    const s1 = decodeProductSpec(p.material, SELLER_DEFAULT_SPEC_LABELS.s1);
+    const s2 = decodeProductSpec(p.dimensions, SELLER_DEFAULT_SPEC_LABELS.s2);
+    const s3 = decodeProductSpec(p.care, SELLER_DEFAULT_SPEC_LABELS.s3);
     setEditingProdId(p.id);
     setProdTitle(p.title);
     setProdMainCat(p.main_category || categories[0]?.name || '');
@@ -651,13 +706,152 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
     setProdStock(String(p.stock ?? 0));
     setProdWeight(String(p.weightGrams || 350));
     setProdSizes((p.sizes || []).join(', '));
-    setProdMaterial(p.material || '');
-    setProdDimensions(p.dimensions || '');
-    setProdCare(p.care || '');
+    setProdSpec1Label(s1.label);
+    setProdMaterial(s1.value);
+    setProdSpec2Label(s2.label);
+    setProdDimensions(s2.value);
+    setProdSpec3Label(s3.label);
+    setProdCare(s3.value);
     setProdDesc(p.description || '');
-    setProdImages(p.images || []);
+    setProdReturnPolicy(p.return_policy || '');
+    setProdImages(normalizeImageList(p.images));
+    setProdColorVariants(normalizeColorVariants(p.color_variants));
+    setProdVariantUrlInputs({});
     setShowProdForm(true);
     setSection('inventory');
+  };
+
+  const makeFirstSellerGalleryImage = (idx: number) => {
+    if (idx <= 0) return;
+    setProdImages((prev) => {
+      if (idx >= prev.length) return prev;
+      const picked = prev[idx];
+      return [picked, ...prev.filter((_, i) => i !== idx)];
+    });
+  };
+
+  const moveSellerGalleryImage = (idx: number, dir: -1 | 1) => {
+    setProdImages((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[target];
+      copy[target] = temp;
+      return copy;
+    });
+  };
+
+  const makeFirstSellerVariantImage = (variantId: string, imgIdx: number) => {
+    if (imgIdx <= 0) return;
+    setProdColorVariants((prev) =>
+      prev.map((v) => {
+        if (v.id !== variantId || imgIdx >= v.images.length) return v;
+        const picked = v.images[imgIdx];
+        return { ...v, images: [picked, ...v.images.filter((_, i) => i !== imgIdx)] };
+      })
+    );
+  };
+
+  const moveSellerVariantImage = (variantId: string, imgIdx: number, dir: -1 | 1) => {
+    setProdColorVariants((prev) =>
+      prev.map((v) => {
+        if (v.id !== variantId) return v;
+        const target = imgIdx + dir;
+        if (target < 0 || target >= v.images.length) return v;
+        const copy = [...v.images];
+        const temp = copy[imgIdx];
+        copy[imgIdx] = copy[target];
+        copy[target] = temp;
+        return { ...v, images: copy };
+      })
+    );
+  };
+
+  const handleAddSellerColorVariant = (preset?: { name: string; hex: string }) => {
+    const newId = `clr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    if (
+      preset &&
+      prodColorVariants.some((c) => c.name.trim().toLowerCase() === preset.name.toLowerCase())
+    ) {
+      onToast(`"${preset.name}" color already added below — adjust RGB or photos there.`, 'info');
+      return;
+    }
+    const useAuto = Boolean(prodAutoTintNewColors && prodImages.length > 0);
+    setProdColorVariants((prev) => [
+      ...prev,
+      {
+        id: newId,
+        name: preset?.name || '',
+        hex: preset?.hex || '#1f2937',
+        images: [],
+        ...(useAuto ? { autoTint: true } : {}),
+      },
+    ]);
+  };
+
+  const handleAddSellerVariantUrl = (variantId: string) => {
+    const clean = (prodVariantUrlInputs[variantId] || '').trim();
+    if (!clean) return;
+    const { urls, rejectedBlob, rejectedInvalid } = parseProductImageUrls(clean);
+    if (rejectedBlob > 0) {
+      onToast(
+        'Temporary blob: link save nahi hota. Direct https:// image link ya "Choose files" use karein.',
+        'error'
+      );
+      return;
+    }
+    if (urls.length === 0) {
+      onToast(
+        rejectedInvalid > 0
+          ? 'Valid image URL (https://...) paste karein.'
+          : 'Please paste an image URL first.',
+        'error'
+      );
+      return;
+    }
+    setProdColorVariants((prev) =>
+      prev.map((v) =>
+        v.id === variantId ? { ...v, images: normalizeImageList([...v.images, ...urls]) } : v
+      )
+    );
+    setProdVariantUrlInputs((prev) => ({ ...prev, [variantId]: '' }));
+  };
+
+  const handleSellerVariantFiles = async (
+    variantId: string,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!files.length) return;
+    setUploadingProdVariantId(variantId);
+    try {
+      const resolvedUrls: string[] = [];
+      for (const f of files) {
+        if (onUploadMedia) {
+          const res = await onUploadMedia(f, 'seller_products', 900);
+          if (res.url) resolvedUrls.push(res.url);
+        } else {
+          const dataUrl = await compressProductPhotoToDataUrl(f, 900);
+          if (dataUrl) resolvedUrls.push(dataUrl);
+        }
+      }
+      if (!resolvedUrls.length) {
+        onToast('Photo read nahi ho payi — dubara try karein.', 'error');
+        return;
+      }
+      setProdColorVariants((prev) =>
+        prev.map((v) =>
+          v.id === variantId
+            ? { ...v, images: normalizeImageList([...v.images, ...resolvedUrls]) }
+            : v
+        )
+      );
+      onToast(`${resolvedUrls.length} color photo(s) added!`, 'success');
+    } finally {
+      setUploadingProdVariantId('');
+    }
   };
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -667,14 +861,17 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
     setUploadingPhoto(true);
     try {
       const added: string[] = [];
-      for (const file of files.slice(0, 5)) {
+      for (const file of files.slice(0, 6)) {
         if (onUploadMedia) {
           const res = await onUploadMedia(file, 'seller_products', 900);
           if (res.url) added.push(res.url);
+        } else {
+          const dataUrl = await compressProductPhotoToDataUrl(file, 900);
+          if (dataUrl) added.push(dataUrl);
         }
       }
       if (added.length) {
-        setProdImages((prev) => Array.from(new Set([...prev, ...added])).slice(0, 6));
+        setProdImages((prev) => normalizeImageList([...prev, ...added]).slice(0, 8));
         onToast(`${added.length} photo(s) added`, 'success');
       }
     } finally {
@@ -695,7 +892,7 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
       );
       return;
     }
-    setProdImages((prev) => Array.from(new Set([...prev, ...urls])).slice(0, 6));
+    setProdImages((prev) => normalizeImageList([...prev, ...urls]).slice(0, 8));
     setProdUrlInput('');
   };
 
@@ -719,10 +916,55 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
       );
       return;
     }
-    if (prodImages.length === 0) {
+
+    let finalImages = normalizeImageList(prodImages);
+    const pendingUrl = prodUrlInput.trim();
+    if (pendingUrl) {
+      const { urls, rejectedBlob, rejectedInvalid } = parseProductImageUrls(pendingUrl);
+      if (rejectedBlob > 0) {
+        onToast('Temporary blob links not allowed. Paste https:// image URL or Upload Photo.', 'error');
+        return;
+      }
+      if (urls.length === 0 && rejectedInvalid > 0) {
+        onToast('Please enter valid https:// image link(s)', 'error');
+        return;
+      }
+      if (urls.length > 0) {
+        finalImages = normalizeImageList([...finalImages, ...urls]);
+        setProdImages(finalImages);
+        setProdUrlInput('');
+      }
+    }
+
+    const nextVariants = [...prodColorVariants];
+    for (let i = 0; i < nextVariants.length; i += 1) {
+      const v = nextVariants[i];
+      const vPending = (prodVariantUrlInputs[v.id] || '').trim();
+      if (vPending) {
+        const { urls, rejectedBlob } = parseProductImageUrls(vPending);
+        if (rejectedBlob > 0) {
+          onToast(`Color "${v.name || i + 1}" me temporary blob: link save nahi hota.`, 'error');
+          return;
+        }
+        if (urls.length > 0) {
+          nextVariants[i] = { ...v, images: normalizeImageList([...v.images, ...urls]) };
+        }
+      }
+    }
+    const cleanVariants = normalizeColorVariants(nextVariants);
+
+    if (finalImages.length === 0 && cleanVariants.length > 0) {
+      finalImages = normalizeImageList(cleanVariants.flatMap((v) => v.images.slice(0, 1)));
+    }
+
+    if (finalImages.length === 0) {
       onToast('Please upload or add at least 1 product photo', 'error');
       return;
     }
+
+    const missingPhotoColors = cleanVariants
+      .filter((v) => v.images.length === 0 && !(v.autoTint && finalImages.length > 0))
+      .map((v) => v.name);
 
     setSavingProd(true);
     try {
@@ -739,12 +981,17 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean),
-          images: prodImages,
-          material: prodMaterial.trim(),
-          dimensions: prodDimensions.trim(),
-          care: prodCare.trim(),
+          images: finalImages,
+          color_variants: cleanVariants,
+          material: encodeProductSpec(prodSpec1Label, prodMaterial, SELLER_DEFAULT_SPEC_LABELS.s1),
+          dimensions: encodeProductSpec(
+            prodSpec2Label,
+            prodDimensions,
+            SELLER_DEFAULT_SPEC_LABELS.s2
+          ),
+          care: encodeProductSpec(prodSpec3Label, prodCare, SELLER_DEFAULT_SPEC_LABELS.s3),
           description: prodDesc.trim(),
-          return_policy: '',
+          return_policy: prodReturnPolicy.trim(),
           weightGrams: Math.max(50, Math.round(Number(prodWeight) || 350)),
           sellerId: activeSeller.id,
           sellerShopName: activeSeller.shopName,
@@ -753,6 +1000,12 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
         editingProdId || undefined
       );
       if (ok) {
+        if (missingPhotoColors.length > 0) {
+          onToast(
+            `Saved! Note: ${missingPhotoColors.join(', ')} me 0 photo hai — Auto-Color ON karein ya us color ki photo upload karein.`,
+            'info'
+          );
+        }
         resetProductForm();
         setShowProdForm(false);
         setInventorySubTab(marketplaceConfig.requireProductApproval ? 'pending' : 'active');
@@ -832,12 +1085,55 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
     }
 
     if (regStep === 3) {
-      if (!upiId.trim() || !upiId.includes('@')) {
-        onToast('Enter valid UPI ID (e.g. name@okaxis) for payouts', 'error');
+      const payoutErr = validatePayoutDetails(upiId, bankAccountNumber, bankIfscCode);
+      if (payoutErr) {
+        onToast(payoutErr, 'error');
         return;
       }
       setRegStep(4);
     }
+  };
+
+  const validatePayoutDetails = (
+    upiVal: string,
+    accVal: string,
+    ifscVal: string
+  ): string | null => {
+    const cleanUpi = upiVal.trim();
+    const cleanAcc = accVal.replace(/\D/g, '');
+    const cleanIfsc = ifscVal.trim().toUpperCase();
+    const hasUpi = cleanUpi.length > 0;
+    const hasAcc = cleanAcc.length > 0;
+    const hasIfsc = cleanIfsc.length > 0;
+
+    if (!hasUpi && !hasAcc && !hasIfsc) {
+      return 'Enter either Payout UPI ID or Bank Account Number & IFSC Code to continue';
+    }
+    if (hasUpi && !/^[^\s@]+@[^\s@]+$/.test(cleanUpi)) {
+      return 'Enter a valid UPI ID (e.g. name@okaxis)';
+    }
+    if (hasAcc && !hasIfsc) {
+      return 'Enter IFSC Code along with Bank Account Number';
+    }
+    if (!hasAcc && hasIfsc) {
+      return 'Enter Bank Account Number along with IFSC Code';
+    }
+    if (hasAcc && (cleanAcc.length < 9 || cleanAcc.length > 18)) {
+      return 'Enter a valid Bank Account Number (9–18 digits)';
+    }
+    if (hasIfsc && !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(cleanIfsc)) {
+      return 'Enter a valid 11-character IFSC Code (e.g. SBIN0001234)';
+    }
+    return null;
+  };
+
+  const composeBankDetails = (accVal: string, ifscVal: string): string => {
+    const cleanAcc = accVal.replace(/\D/g, '');
+    const cleanIfsc = ifscVal.trim().toUpperCase();
+    if (cleanAcc && cleanIfsc) return `A/C ${cleanAcc} · IFSC ${cleanIfsc}`;
+    if (cleanAcc) return `A/C ${cleanAcc}`;
+    if (cleanIfsc) return `IFSC ${cleanIfsc}`;
+    return '';
   };
 
   const handleRegisterSubmit = (e: React.FormEvent) => {
@@ -868,9 +1164,10 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
       onToast('Complete full Pickup Address details in Step 2', 'error');
       return;
     }
-    if (!upiId.trim() || !upiId.includes('@')) {
+    const payoutErr = validatePayoutDetails(upiId, bankAccountNumber, bankIfscCode);
+    if (payoutErr) {
       setRegStep(3);
-      onToast('Enter valid Payout UPI ID in Step 3', 'error');
+      onToast(payoutErr, 'error');
       return;
     }
     if (categoryFocus === 'Other' && !customCategoryNote.trim()) {
@@ -906,7 +1203,9 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
       pickupState: pickupState.trim(),
       pickupPincode: pickupPincode.trim(),
       upiId: upiId.trim(),
-      bankDetails: bankDetails.trim(),
+      bankDetails: composeBankDetails(bankAccountNumber, bankIfscCode),
+      bankAccountNumber: bankAccountNumber.replace(/\D/g, ''),
+      bankIfscCode: bankIfscCode.trim().toUpperCase(),
       gstOrPan: gstOrPan.trim() || panNumber.trim().toUpperCase(),
       panCardDocUrl: panCardDocUrl.trim(),
       categoryFocus: categoryFocus.trim() || categories[0]?.name || 'General',
@@ -1601,13 +1900,15 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                             Bank &amp; UPI Payout Details
                           </h2>
                           <p className="text-xs text-slate-500 mt-0.5">
-                            Your delivered order earnings settle directly to this UPI ID or Bank Account.
+                            Fill <strong>either Payout UPI ID</strong> or{' '}
+                            <strong>Bank Account Number + IFSC Code</strong> (at least one is
+                            required).
                           </p>
                         </div>
 
                         <div>
                           <label className="font-bold text-slate-700 block mb-1">
-                            Payout UPI ID *
+                            Payout UPI ID
                           </label>
                           <input
                             type="text"
@@ -1618,17 +1919,48 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           />
                         </div>
 
-                        <div>
-                          <label className="font-bold text-slate-700 block mb-1">
-                            Bank Account Number + IFSC Code (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={bankDetails}
-                            onChange={(e) => setBankDetails(e.target.value)}
-                            placeholder="e.g. A/C 12345678901 · IFSC SBIN0001234"
-                            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl outline-none focus:border-[#3C29B7]"
-                          />
+                        <div className="flex items-center gap-3 py-0.5">
+                          <div className="h-px flex-1 bg-slate-200" />
+                          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                            OR
+                          </span>
+                          <div className="h-px flex-1 bg-slate-200" />
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="font-bold text-slate-700 block mb-1">
+                              Bank Account Number
+                            </label>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={18}
+                              value={bankAccountNumber}
+                              onChange={(e) =>
+                                setBankAccountNumber(e.target.value.replace(/\D/g, ''))
+                              }
+                              placeholder="e.g. 123456789012"
+                              className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl outline-none focus:border-[#3C29B7] tabular-nums font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="font-bold text-slate-700 block mb-1">
+                              IFSC Code
+                            </label>
+                            <input
+                              type="text"
+                              maxLength={11}
+                              value={bankIfscCode}
+                              onChange={(e) =>
+                                setBankIfscCode(
+                                  e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+                                )
+                              }
+                              placeholder="e.g. SBIN0001234"
+                              className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl outline-none focus:border-[#3C29B7] uppercase font-mono"
+                            />
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-3 pt-2">
@@ -2362,13 +2694,21 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           !rePickupAddress.trim() ||
                           !rePickupCity.trim() ||
                           !rePickupState.trim() ||
-                          !/^\d{6}$/.test(rePickupPincode.trim()) ||
-                          !reUpiId.trim()
+                          !/^\d{6}$/.test(rePickupPincode.trim())
                         ) {
                           onToast(
-                            'Please fill all required Shop, Pickup Address (6-digit Pincode) & UPI details',
+                            'Please fill all required Shop & Pickup Address (6-digit Pincode) details',
                             'error'
                           );
+                          return;
+                        }
+                        const rePayoutErr = validatePayoutDetails(
+                          reUpiId,
+                          reBankAccountNumber,
+                          reBankIfscCode
+                        );
+                        if (rePayoutErr) {
+                          onToast(rePayoutErr, 'error');
                           return;
                         }
                         if (reCategoryFocus === 'Other' && !reCustomCategoryNote.trim()) {
@@ -2412,7 +2752,9 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           pickupState: rePickupState.trim(),
                           pickupPincode: rePickupPincode.trim(),
                           upiId: reUpiId.trim(),
-                          bankDetails: reBankDetails.trim(),
+                          bankDetails: composeBankDetails(reBankAccountNumber, reBankIfscCode),
+                          bankAccountNumber: reBankAccountNumber.replace(/\D/g, ''),
+                          bankIfscCode: reBankIfscCode.trim().toUpperCase(),
                           gstOrPan: reGstOrPan.trim(),
                           panCardDocUrl: rePanCardDocUrl.trim(),
                           categoryFocus: reCategoryFocus.trim() || categories[0]?.name || 'General',
@@ -2476,7 +2818,9 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           />
                         </div>
                         <div>
-                          <label className="font-bold text-slate-700 block mb-1">Payout UPI ID *</label>
+                          <label className="font-bold text-slate-700 block mb-1">
+                            Payout UPI ID (UPI or Bank required)
+                          </label>
                           <input
                             type="text"
                             value={reUpiId}
@@ -2553,16 +2897,38 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         <div>
                           <label className="font-bold text-slate-700 block mb-1">
-                            Bank A/C + IFSC
+                            Bank Account Number
                           </label>
                           <input
                             type="text"
-                            value={reBankDetails}
-                            onChange={(e) => setReBankDetails(e.target.value)}
-                            className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                            inputMode="numeric"
+                            maxLength={18}
+                            value={reBankAccountNumber}
+                            onChange={(e) =>
+                              setReBankAccountNumber(e.target.value.replace(/\D/g, ''))
+                            }
+                            placeholder="e.g. 123456789012"
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7] tabular-nums font-mono"
+                          />
+                        </div>
+                        <div>
+                          <label className="font-bold text-slate-700 block mb-1">
+                            IFSC Code
+                          </label>
+                          <input
+                            type="text"
+                            maxLength={11}
+                            value={reBankIfscCode}
+                            onChange={(e) =>
+                              setReBankIfscCode(
+                                e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+                              )
+                            }
+                            placeholder="e.g. SBIN0001234"
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7] uppercase font-mono"
                           />
                         </div>
                         <div>
@@ -3892,7 +4258,7 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           )}
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
                             <label className="font-bold text-slate-700 block mb-1">
                               Stock Quantity *
@@ -3907,64 +4273,27 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                           </div>
                           <div>
                             <label className="font-bold text-slate-700 block mb-1">
-                              Sizes / Options
+                              Available Sizes (comma separated)
                             </label>
                             <input
                               type="text"
                               value={prodSizes}
                               onChange={(e) => setProdSizes(e.target.value)}
-                              placeholder="e.g. S, M, L, XL"
-                              className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                            />
-                          </div>
-                          <div>
-                            <label className="font-bold text-slate-700 block mb-1">
-                              Material / Fabric
-                            </label>
-                            <input
-                              type="text"
-                              value={prodMaterial}
-                              onChange={(e) => setProdMaterial(e.target.value)}
-                              placeholder="e.g. 100% Cotton 220 GSM"
+                              placeholder="S, M, L, XL or Pack of 6"
                               className="w-full px-3 py-2 border border-slate-300 rounded-lg"
                             />
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <input
-                            type="text"
-                            value={prodDimensions}
-                            onChange={(e) => setProdDimensions(e.target.value)}
-                            placeholder="Fit / Dimensions (Optional)"
-                            className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                          />
-                          <input
-                            type="text"
-                            value={prodCare}
-                            onChange={(e) => setProdCare(e.target.value)}
-                            placeholder="Care Instructions (Optional)"
-                            className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                          />
-                        </div>
-
-                        <textarea
-                          rows={2}
-                          value={prodDesc}
-                          onChange={(e) => setProdDesc(e.target.value)}
-                          placeholder="Product description for buyers..."
-                          className="w-full px-3 py-2 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
-                        />
-
-                        {/* Product Photos */}
-                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                        {/* Product Photos Gallery */}
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-slate-800">
-                              Product Photos ({prodImages.length}/6) *
+                            <span className="text-xs font-extrabold text-slate-800">
+                              Product Photos Gallery ({prodImages.length} photo(s) added) *
                             </span>
-                            <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-bold inline-flex items-center gap-1.5">
+                            <label className="cursor-pointer px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5">
                               <Upload className="w-3.5 h-3.5" />
-                              <span>{uploadingPhoto ? 'Uploading...' : 'Upload Photos'}</span>
+                              <span>{uploadingPhoto ? 'Uploading...' : 'Choose files'}</span>
                               <input
                                 type="file"
                                 accept="image/*"
@@ -3980,49 +4309,622 @@ export const SellerPortalModal: React.FC<SellerPortalModalProps> = ({
                               type="text"
                               value={prodUrlInput}
                               onChange={(e) => setProdUrlInput(e.target.value)}
-                              placeholder="Or paste https:// photo URL"
-                              className="flex-1 px-3 py-1.5 bg-white border border-slate-300 rounded-lg"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddImageUrl();
+                                }
+                              }}
+                              placeholder="Paste image URL (https://...)"
+                              className="flex-1 px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
                             />
                             <button
                               type="button"
                               onClick={handleAddImageUrl}
-                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 font-bold hover:bg-slate-100"
+                              className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
                             >
-                              Add URL
+                              + Add URL
                             </button>
                           </div>
-                          {prodImages.length > 0 && (
-                            <div className="flex flex-wrap gap-2">
-                              {prodImages.map((src, idx) => (
-                                <div
-                                  key={`${src}-${idx}`}
-                                  className="relative w-16 h-16 rounded-lg border border-slate-200 bg-white overflow-hidden"
-                                >
-                                  <SafeImage
-                                    src={src}
-                                    alt={`Photo ${idx + 1}`}
-                                    className="w-full h-full object-contain p-0.5"
-                                  />
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setProdImages((prev) => prev.filter((_, i) => i !== idx))
-                                    }
-                                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] flex items-center justify-center"
-                                  >
-                                    ×
-                                  </button>
-                                </div>
-                              ))}
+                          {prodImages.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">
+                              No photos added yet. Add URLs or upload photos above.
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {prodImages.length > 1 && (
+                                <p className="text-[10px] font-semibold text-slate-500">
+                                  Jo photo sabse pehle dikhani hai (Front), us par <strong>Set 1st</strong> dabayein.
+                                </p>
+                              )}
+                              <div className="flex flex-wrap gap-2">
+                                {prodImages.map((src, idx) => {
+                                  const isFirst = idx === 0;
+                                  return (
+                                    <div
+                                      key={`${src.slice(0, 32)}-${idx}`}
+                                      className={`w-24 rounded-lg border bg-white p-1 space-y-1 ${
+                                        isFirst
+                                          ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                                          : 'border-slate-300'
+                                      }`}
+                                    >
+                                      <div className="relative w-full h-20 rounded-md overflow-hidden bg-slate-50">
+                                        <SafeImage
+                                          src={src}
+                                          alt={`Photo ${idx + 1}`}
+                                          className="w-full h-full object-contain p-0.5"
+                                        />
+                                        <span
+                                          className={`absolute top-0.5 left-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                                            isFirst
+                                              ? 'bg-emerald-600 text-white'
+                                              : 'bg-slate-900/75 text-white'
+                                          }`}
+                                        >
+                                          {isFirst ? '1st' : `#${idx + 1}`}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setProdImages((prev) => prev.filter((_, i) => i !== idx))
+                                          }
+                                          className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center"
+                                        >
+                                          ×
+                                        </button>
+                                      </div>
+                                      <div className="flex items-center justify-between gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={idx === 0}
+                                          onClick={() => moveSellerGalleryImage(idx, -1)}
+                                          className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                        >
+                                          <ArrowLeft className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={isFirst}
+                                          onClick={() => makeFirstSellerGalleryImage(idx)}
+                                          className={`flex-1 py-0.5 rounded text-[9px] font-extrabold inline-flex items-center justify-center gap-0.5 transition ${
+                                            isFirst
+                                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                              : 'bg-slate-900 hover:bg-[#3C29B7] text-white'
+                                          }`}
+                                        >
+                                          {isFirst ? (
+                                            <>
+                                              <Check className="w-2.5 h-2.5" />
+                                              <span>1st</span>
+                                            </>
+                                          ) : (
+                                            <span>Set 1st</span>
+                                          )}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={idx === prodImages.length - 1}
+                                          onClick={() => moveSellerGalleryImage(idx, 1)}
+                                          className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                        >
+                                          <ArrowRight className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
+                        </div>
+
+                        {/* Multi-Color Variants (1-Photo Auto-Color + Separate Mockups) */}
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                                <Palette className="w-3.5 h-3.5 text-[#3C29B7]" />
+                                <span>Product Color Variants (1-Photo Auto-Color + Separate Mockups)</span>
+                              </span>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Sirf 1 product photo upload karke jitne chaho color add karein —{' '}
+                                <strong>Auto-Color ON</strong> hone par customer color select karte hi kapde ka color automatic badal jayega! (Ya alag photo bhi upload kar sakte hain.)
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setProdAutoTintNewColors((v) => !v)}
+                                className={`px-3 py-1.5 rounded-xl border text-[11px] font-extrabold transition ${
+                                  prodAutoTintNewColors
+                                    ? 'bg-emerald-600 text-white border-emerald-600'
+                                    : 'bg-white text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                {prodAutoTintNewColors ? '✓ Auto-Color ON' : 'Auto-Color OFF'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleAddSellerColorVariant()}
+                                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Add Custom RGB Color</span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-bold text-slate-500 mr-1">
+                              Quick Add Color:
+                            </span>
+                            {APPAREL_COLOR_PRESETS.map((preset) => {
+                              const alreadyAdded = prodColorVariants.some(
+                                (v) => v.name.trim().toLowerCase() === preset.name.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={preset.name}
+                                  type="button"
+                                  onClick={() => handleAddSellerColorVariant(preset)}
+                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition ${
+                                    alreadyAdded
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                      : 'bg-white border-slate-200 hover:border-[#3C29B7] text-slate-700'
+                                  }`}
+                                >
+                                  <span
+                                    className="w-3 h-3 rounded-full border border-slate-300 shrink-0"
+                                    style={{ backgroundColor: preset.hex }}
+                                  />
+                                  <span>{preset.name}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {prodColorVariants.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 italic">
+                              Abhi koi alag color variant add nahi hai. Upar kisi color par click karein ya &quot;+ Add Custom RGB Color&quot; dabayein.
+                            </p>
+                          ) : (
+                            <div className="space-y-3">
+                              {prodColorVariants.map((variant, vIdx) => {
+                                const previewBaseImg =
+                                  prodImages[0] ||
+                                  prodColorVariants.find((v) => v.images.length > 0)?.images?.[0] ||
+                                  '';
+                                const isAutoTintActive = Boolean(
+                                  variant.autoTint && variant.images.length === 0
+                                );
+                                return (
+                                  <div
+                                    key={variant.id}
+                                    className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-2.5"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[200px]">
+                                        <RgbColorPickerButton
+                                          value={variant.hex}
+                                          colorName={variant.name}
+                                          showNameInput
+                                          onChange={({ hex, name }) =>
+                                            setProdColorVariants((prev) =>
+                                              prev.map((v) =>
+                                                v.id === variant.id
+                                                  ? {
+                                                      ...v,
+                                                      hex,
+                                                      ...(name !== undefined && name
+                                                        ? { name }
+                                                        : {}),
+                                                    }
+                                                  : v
+                                              )
+                                            )
+                                          }
+                                          title="RGB number / Hex se color set karein"
+                                          className="w-8 h-8 rounded-lg border-2 border-slate-300 shadow-inner cursor-pointer shrink-0"
+                                        />
+                                        <input
+                                          type="text"
+                                          value={variant.name}
+                                          onChange={(e) =>
+                                            setProdColorVariants((prev) =>
+                                              prev.map((v) =>
+                                                v.id === variant.id
+                                                  ? { ...v, name: e.target.value }
+                                                  : v
+                                              )
+                                            )
+                                          }
+                                          placeholder={`Color Name #${vIdx + 1} (e.g. Maroon, Acid Black)`}
+                                          className="flex-1 min-w-[140px] px-3 py-1.5 text-xs font-bold border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            setProdColorVariants((prev) =>
+                                              prev.map((v) =>
+                                                v.id === variant.id
+                                                  ? { ...v, autoTint: !v.autoTint }
+                                                  : v
+                                              )
+                                            )
+                                          }
+                                          className={`px-2.5 py-1 rounded-lg border text-[10px] font-extrabold transition shrink-0 ${
+                                            isAutoTintActive
+                                              ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
+                                              : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-400'
+                                          }`}
+                                        >
+                                          {isAutoTintActive ? '✓ Auto-Color ON' : 'Auto-Color Use'}
+                                        </button>
+                                        <span
+                                          className={`text-[11px] font-bold tabular-nums ${
+                                            variant.images.length === 0 && !isAutoTintActive
+                                              ? 'text-amber-700'
+                                              : 'text-emerald-700'
+                                          }`}
+                                        >
+                                          {isAutoTintActive
+                                            ? 'Live Tint'
+                                            : `${variant.images.length} photo(s)`}
+                                        </span>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setProdColorVariants((prev) =>
+                                            prev.filter((v) => v.id !== variant.id)
+                                          )
+                                        }
+                                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold inline-flex items-center gap-1"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                        <span>Remove</span>
+                                      </button>
+                                    </div>
+
+                                    {isAutoTintActive && previewBaseImg && (
+                                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                                        <div className="w-16 h-16 rounded-lg bg-white border border-slate-200 overflow-hidden shrink-0">
+                                          <TintedProductImage
+                                            src={previewBaseImg}
+                                            tintHex={variant.hex}
+                                            alt={`${variant.name || 'Color'} preview`}
+                                            className="w-full h-full object-contain p-0.5"
+                                          />
+                                        </div>
+                                        <div className="space-y-0.5">
+                                          <p className="text-[11px] font-extrabold text-emerald-900">
+                                            Live Auto-Color Preview ({variant.hex.toUpperCase()})
+                                          </p>
+                                          <p className="text-[10px] text-emerald-800 leading-snug">
+                                            Customer jab{' '}
+                                            <strong>{variant.name || 'is color'}</strong> dot
+                                            dabayega, kapde par yehi RGB color automatic set ho
+                                            jayega. Alag photo chahiye to niche upload karein.
+                                          </p>
+                                        </div>
+                                      </div>
+                                    )}
+
+                                    {isAutoTintActive && !previewBaseImg && (
+                                      <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                        <span>
+                                          Auto-Color preview ke liye upar{' '}
+                                          <strong>Product Photos Gallery</strong> me kam se kam 1
+                                          photo upload karein.
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    {!isAutoTintActive && variant.images.length === 0 && (
+                                      <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                        <span>
+                                          Is color ({variant.name || `#${vIdx + 1}`}) ke liye upar{' '}
+                                          <strong>&quot;Auto-Color Use&quot;</strong> dabayein (same
+                                          photo par color change), ya niche apni alag photos upload
+                                          karein.
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <input
+                                        type="url"
+                                        value={prodVariantUrlInputs[variant.id] || ''}
+                                        onChange={(e) =>
+                                          setProdVariantUrlInputs((prev) => ({
+                                            ...prev,
+                                            [variant.id]: e.target.value,
+                                          }))
+                                        }
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleAddSellerVariantUrl(variant.id);
+                                          }
+                                        }}
+                                        placeholder={`Paste ${variant.name || 'this color'} image URL (https://...)`}
+                                        className="flex-1 min-w-[180px] px-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => handleAddSellerVariantUrl(variant.id)}
+                                        className="px-3 py-1.5 rounded-lg bg-slate-800 text-white text-[11px] font-bold"
+                                      >
+                                        + Add URL
+                                      </button>
+                                      <label className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 text-[11px] font-bold cursor-pointer">
+                                        {uploadingProdVariantId === variant.id
+                                          ? 'Uploading...'
+                                          : 'Choose files (Front/Back)'}
+                                        <input
+                                          type="file"
+                                          accept="image/*"
+                                          multiple
+                                          onChange={(e) => handleSellerVariantFiles(variant.id, e)}
+                                          className="hidden"
+                                        />
+                                      </label>
+                                    </div>
+
+                                    {variant.images.length > 0 && (
+                                      <div className="space-y-1.5 pt-0.5">
+                                        {variant.images.length > 1 && (
+                                          <p className="text-[10px] font-semibold text-slate-500">
+                                            Jo photo sabse pehle dikhani hai (Front), us par{' '}
+                                            <strong>Set 1st</strong> dabayein.
+                                          </p>
+                                        )}
+                                        <div className="flex flex-wrap gap-2">
+                                          {variant.images.map((src, imgIdx) => {
+                                            const isCloudLink = /^https?:\/\//i.test(src);
+                                            const isFirst = imgIdx === 0;
+                                            return (
+                                              <div
+                                                key={`${variant.id}-${src.slice(0, 32)}-${imgIdx}`}
+                                                className={`w-24 rounded-lg border bg-white p-1 space-y-1 ${
+                                                  isFirst
+                                                    ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                                                    : 'border-slate-300'
+                                                }`}
+                                              >
+                                                <div className="relative w-full h-20 rounded-md overflow-hidden bg-slate-50">
+                                                  <SafeImage
+                                                    src={src}
+                                                    alt={`${variant.name || 'Color'} ${imgIdx + 1}`}
+                                                    className="w-full h-full object-contain p-0.5"
+                                                  />
+                                                  <span
+                                                    className={`absolute top-0.5 left-0.5 px-1.5 py-0.5 rounded text-[9px] font-extrabold leading-none ${
+                                                      isFirst
+                                                        ? 'bg-emerald-600 text-white'
+                                                        : 'bg-slate-900/75 text-white'
+                                                    }`}
+                                                  >
+                                                    {isFirst ? '1st' : `#${imgIdx + 1}`}
+                                                  </span>
+                                                  <span
+                                                    className={`absolute bottom-0.5 left-0.5 px-1 py-0.2 rounded text-[8px] font-extrabold ${
+                                                      isCloudLink
+                                                        ? 'bg-emerald-600/90 text-white'
+                                                        : 'bg-slate-800/80 text-white'
+                                                    }`}
+                                                  >
+                                                    {isCloudLink ? 'Link' : 'Local'}
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      setProdColorVariants((prev) =>
+                                                        prev.map((v) =>
+                                                          v.id === variant.id
+                                                            ? {
+                                                                ...v,
+                                                                images: v.images.filter(
+                                                                  (_, idx) => idx !== imgIdx
+                                                                ),
+                                                              }
+                                                            : v
+                                                        )
+                                                      )
+                                                    }
+                                                    aria-label="Remove color photo"
+                                                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold leading-none flex items-center justify-center"
+                                                  >
+                                                    ×
+                                                  </button>
+                                                </div>
+                                                <div className="flex items-center justify-between gap-1">
+                                                  <button
+                                                    type="button"
+                                                    disabled={imgIdx === 0}
+                                                    onClick={() =>
+                                                      moveSellerVariantImage(variant.id, imgIdx, -1)
+                                                    }
+                                                    aria-label="Move color photo left"
+                                                    className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                                  >
+                                                    <ArrowLeft className="w-3 h-3" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={isFirst}
+                                                    onClick={() =>
+                                                      makeFirstSellerVariantImage(
+                                                        variant.id,
+                                                        imgIdx
+                                                      )
+                                                    }
+                                                    className={`flex-1 py-0.5 rounded text-[9px] font-extrabold inline-flex items-center justify-center gap-0.5 transition ${
+                                                      isFirst
+                                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                        : 'bg-slate-900 hover:bg-[#3C29B7] text-white'
+                                                    }`}
+                                                  >
+                                                    {isFirst ? (
+                                                      <>
+                                                        <Check className="w-2.5 h-2.5" />
+                                                        <span>1st</span>
+                                                      </>
+                                                    ) : (
+                                                      <span>Set 1st</span>
+                                                    )}
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    disabled={imgIdx === variant.images.length - 1}
+                                                    onClick={() =>
+                                                      moveSellerVariantImage(variant.id, imgIdx, 1)
+                                                    }
+                                                    aria-label="Move color photo right"
+                                                    className="px-1 py-1 rounded bg-slate-100 hover:bg-slate-200 disabled:opacity-30 text-slate-700"
+                                                  >
+                                                    <ArrowRight className="w-3 h-3" />
+                                                  </button>
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Product Highlight Cards (Editable Headings + Details) */}
+                        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="text-xs font-extrabold text-slate-800 block">
+                                Product Highlight Cards (Editable Headings + Details)
+                              </span>
+                              <span className="text-[11px] text-slate-500">
+                                Edit any heading below for Fashion, Electronics, Beauty, or Kitchen — or tap a preset:
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {SELLER_SPEC_HEADING_PRESETS.map((preset) => (
+                                <button
+                                  key={preset.name}
+                                  type="button"
+                                  onClick={() => {
+                                    setProdSpec1Label(preset.s1);
+                                    setProdSpec2Label(preset.s2);
+                                    setProdSpec3Label(preset.s3);
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-[#3C29B7] text-[11px] font-bold text-slate-700 transition"
+                                >
+                                  {preset.name}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                1. Heading (Editable)
+                              </label>
+                              <input
+                                type="text"
+                                value={prodSpec1Label}
+                                onChange={(e) => setProdSpec1Label(e.target.value)}
+                                placeholder="e.g. Material / Battery / Ingredients"
+                                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Details / Value
+                              </label>
+                              <input
+                                type="text"
+                                value={prodMaterial}
+                                onChange={(e) => setProdMaterial(e.target.value)}
+                                placeholder="e.g. 100% Cotton / 5000mAh / Vitamin C"
+                                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                2. Heading (Editable)
+                              </label>
+                              <input
+                                type="text"
+                                value={prodSpec2Label}
+                                onChange={(e) => setProdSpec2Label(e.target.value)}
+                                placeholder="e.g. Fit / Warranty / Skin Type"
+                                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Details / Value
+                              </label>
+                              <input
+                                type="text"
+                                value={prodDimensions}
+                                onChange={(e) => setProdDimensions(e.target.value)}
+                                placeholder="e.g. Regular Fit / 1 Year / All Skin"
+                                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-white border border-slate-200 space-y-2">
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                3. Heading (Editable)
+                              </label>
+                              <input
+                                type="text"
+                                value={prodSpec3Label}
+                                onChange={(e) => setProdSpec3Label(e.target.value)}
+                                placeholder="e.g. Care / Box Contents / Usage"
+                                className="w-full px-3 py-1.5 text-xs font-bold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                                Details / Value
+                              </label>
+                              <input
+                                type="text"
+                                value={prodCare}
+                                onChange={(e) => setProdCare(e.target.value)}
+                                placeholder="e.g. Machine Wash / Cable + Manual"
+                                className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg outline-none focus:border-[#3C29B7]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-xs font-bold text-slate-700 block mb-1">
+                            Product Description
+                          </label>
+                          <textarea
+                            rows={3}
+                            value={prodDesc}
+                            onChange={(e) => setProdDesc(e.target.value)}
+                            placeholder="Detailed product description visible to customers..."
+                            className="w-full px-3 py-2 border border-slate-300 rounded-xl outline-none focus:border-[#3C29B7]"
+                          />
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            Return policy is managed by ZIVOKAM Admin (Store Global Policy).
+                          </p>
                         </div>
 
                         <div className="flex items-center gap-2">
                           <button
                             type="submit"
-                            disabled={savingProd}
-                            className="px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                            disabled={savingProd || uploadingPhoto || Boolean(uploadingProdVariantId)}
+                            className="px-5 py-2.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white font-bold"
                           >
                             {savingProd
                               ? 'Saving...'
