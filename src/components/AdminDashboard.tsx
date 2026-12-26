@@ -332,6 +332,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
       : 'unsupported'
   );
 
+  const [pushStatus, setPushStatus] = useState<{
+    checked: boolean;
+    configured: boolean;
+    ntfy: boolean;
+    telegram: boolean;
+    testing: boolean;
+  }>({ checked: false, configured: false, ntfy: false, telegram: false, testing: false });
+
+  useEffect(() => {
+    if (!ringOpen) return;
+    let active = true;
+    fetch('/api/notify-order', { method: 'GET', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!active || !data || typeof data !== 'object') return;
+        const d = data as { configured?: boolean; channels?: { ntfy?: boolean; telegram?: boolean } };
+        setPushStatus((prev) => ({
+          ...prev,
+          checked: true,
+          configured: Boolean(d.configured),
+          ntfy: Boolean(d.channels?.ntfy),
+          telegram: Boolean(d.channels?.telegram),
+        }));
+      })
+      .catch(() => {
+        if (!active) return;
+        setPushStatus((prev) => ({ ...prev, checked: true, configured: false }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [ringOpen]);
+
+  const handleTestClosedAppAlert = async () => {
+    setPushStatus((prev) => ({ ...prev, testing: true }));
+    try {
+      const resp = await fetch('/api/notify-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test: true }),
+      });
+      const data = (await resp.json().catch(() => ({}))) as { sent?: boolean; configured?: boolean };
+      if (data.sent) {
+        props.onToast('Test phone ring sent! Check your ntfy / Telegram app now.', 'success');
+      } else if (data.configured === false) {
+        props.onToast(
+          'Add NTFY_TOPIC or TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID in Vercel Settings → Environment Variables first.',
+          'info'
+        );
+      } else {
+        props.onToast('Could not deliver test alert. Double-check Vercel env values.', 'error');
+      }
+    } catch {
+      props.onToast('Network error sending test phone alert.', 'error');
+    } finally {
+      setPushStatus((prev) => ({ ...prev, testing: false }));
+    }
+  };
+
   const updateRingCfg = (patch: Partial<OrderRingConfig>) => {
     setRingCfg((prev) => {
       const next = { ...prev, ...patch };
@@ -472,10 +531,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
         'Notification' in window &&
         window.Notification.permission === 'granted'
       ) {
+        const title = `${props.settings.storeName} — New Order ${latest.id}`;
+        const body = `${latest.customer_name} ordered ₹${latest.total} (${latest.payment_mode})`;
+        const notifOpts = {
+          body,
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: `order-${latest.id}`,
+          requireInteraction: true,
+        };
         try {
-          new window.Notification(`${props.settings.storeName} — New Order ${latest.id}`, {
-            body: `${latest.customer_name} ordered ₹${latest.total} (${latest.payment_mode})`,
-          });
+          if ('serviceWorker' in navigator) {
+            void navigator.serviceWorker.ready
+              .then((reg) => {
+                if (typeof reg.showNotification === 'function') {
+                  return reg.showNotification(title, {
+                    ...notifOpts,
+                    vibrate: [300, 150, 300, 150, 400],
+                  } as NotificationOptions);
+                }
+                new window.Notification(title, notifOpts);
+                return undefined;
+              })
+              .catch(() => {
+                try {
+                  new window.Notification(title, notifOpts);
+                } catch {
+                  // Ignore popup errors
+                }
+              });
+          } else {
+            new window.Notification(title, notifOpts);
+          }
         } catch {
           // Ignore popup errors
         }
@@ -1049,6 +1136,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = (props) => {
                     <Volume2 className="w-4 h-4 text-amber-300" />
                     <span>Test Order Ring Now</span>
                   </button>
+
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-900 flex items-center gap-1">
+                        <BellRing className="w-3.5 h-3.5 text-brand" />
+                        <span>Closed-App Phone Alert</span>
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                          pushStatus.configured
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}
+                      >
+                        {!pushStatus.checked
+                          ? 'Checking...'
+                          : pushStatus.configured
+                          ? [
+                              pushStatus.ntfy ? 'ntfy' : '',
+                              pushStatus.telegram ? 'Telegram' : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' + ')
+                          : 'Setup Needed'}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-600 leading-relaxed">
+                      Rings your locked phone even when the app/browser is completely closed. Add{' '}
+                      <code className="bg-slate-100 px-1 rounded font-mono">NTFY_TOPIC</code> or{' '}
+                      <code className="bg-slate-100 px-1 rounded font-mono">TELEGRAM_BOT_TOKEN</code> +{' '}
+                      <code className="bg-slate-100 px-1 rounded font-mono">TELEGRAM_CHAT_ID</code> in Vercel Env Vars.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={pushStatus.testing}
+                        onClick={() => void handleTestClosedAppAlert()}
+                        className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1.5"
+                      >
+                        <BellRing className="w-3.5 h-3.5" />
+                        <span>{pushStatus.testing ? 'Sending...' : 'Test Phone Ring'}</span>
+                      </button>
+                      {notifPerm !== 'granted' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleEnableWebNotifications()}
+                          className="px-2.5 py-2 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 font-bold text-[11px]"
+                        >
+                          Browser Popup
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </div>
             )}
