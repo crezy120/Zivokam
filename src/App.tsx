@@ -3582,6 +3582,8 @@ export default function App() {
     pickupPincode: string;
     upiId: string;
     bankDetails: string;
+    bankAccountNumber?: string;
+    bankIfscCode?: string;
     gstOrPan: string;
     panCardDocUrl?: string;
     categoryFocus: string;
@@ -3612,6 +3614,8 @@ export default function App() {
       pickupPincode: payload.pickupPincode,
       upiId: payload.upiId,
       bankDetails: payload.bankDetails,
+      bankAccountNumber: payload.bankAccountNumber || '',
+      bankIfscCode: payload.bankIfscCode || '',
       gstOrPan: payload.gstOrPan || payload.panNumber || '',
       panCardDocUrl: payload.panCardDocUrl || '',
       categoryFocus: payload.categoryFocus,
@@ -3670,6 +3674,8 @@ export default function App() {
       pickupPincode: string;
       upiId: string;
       bankDetails: string;
+      bankAccountNumber?: string;
+      bankIfscCode?: string;
       gstOrPan: string;
       panCardDocUrl?: string;
       categoryFocus: string;
@@ -3700,6 +3706,8 @@ export default function App() {
             pickupPincode: payload.pickupPincode,
             upiId: payload.upiId,
             bankDetails: payload.bankDetails,
+            bankAccountNumber: payload.bankAccountNumber ?? s.bankAccountNumber ?? '',
+            bankIfscCode: payload.bankIfscCode ?? s.bankIfscCode ?? '',
             gstOrPan: payload.gstOrPan || payload.panNumber || s.gstOrPan || '',
             panCardDocUrl: payload.panCardDocUrl !== undefined ? payload.panCardDocUrl : s.panCardDocUrl,
             categoryFocus: payload.categoryFocus,
@@ -3755,6 +3763,7 @@ export default function App() {
       id: targetId,
       images: normalizeImageList(draft.images),
       color_variants: cleanVariants,
+      return_policy: existing?.return_policy ?? '',
       reviews: existing?.reviews || [],
       sellerId: seller.id,
       sellerShopName: seller.shopName,
