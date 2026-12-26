@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import createOrderHandler from './api/razorpay/create-order';
 import verifyPaymentHandler from './api/razorpay/verify-payment';
 import shareHandler from './api/share';
+import notifyOrderHandler from './api/notify-order';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,10 @@ async function startServer(): Promise<void> {
 
   app.all('/api/razorpay/verify-payment', (req, res) => {
     void verifyPaymentHandler(req, res);
+  });
+
+  app.all('/api/notify-order', (req, res) => {
+    void notifyOrderHandler(req, res);
   });
 
   app.get('/api/share', (req, res) => {
