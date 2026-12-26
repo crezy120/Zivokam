@@ -446,6 +446,9 @@ export default function App() {
   const pendingSavedProductsRef = useRef<
     Map<string, { product: Product; expiresAt: number }>
   >(new Map());
+  const pendingSavedOrdersRef = useRef<
+    Map<string, { order: OrderRecord; expiresAt: number }>
+  >(new Map());
 
   /* =========================
    * UI / FILTER / MODAL STATE
@@ -869,6 +872,67 @@ export default function App() {
     return rest;
   };
 
+  const isMissingColumnError = (err: unknown): boolean => {
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code || '').toUpperCase()
+        : '';
+    const msg = extractSupabaseError(err).toLowerCase();
+    return (
+      code === '42703' ||
+      code === 'PGRST204' ||
+      msg.includes('column') ||
+      msg.includes('pgrst204') ||
+      msg.includes('schema cache') ||
+      msg.includes('does not exist')
+    );
+  };
+
+  const persistOrderUpdateToCloud = async (
+    client: SupabaseClient,
+    updated: OrderRecord
+  ): Promise<{ ok: boolean; error: string }> => {
+    const attempts: Record<string, unknown>[] = [
+      toDbOrder(updated),
+      toDbOrderLegacy(updated),
+      {
+        status: updated.status,
+        cancel_reason: updated.cancel_reason || '',
+        return_reason: updated.return_reason || '',
+      },
+      {
+        status: updated.status,
+      },
+    ];
+
+    let lastErr: unknown = null;
+    for (let i = 0; i < attempts.length; i += 1) {
+      const { data, error } = await client
+        .from('zivora_orders')
+        .update(attempts[i])
+        .eq('id', updated.id)
+        .select('id,status');
+
+      if (!error) {
+        if (Array.isArray(data) && data.length > 0) {
+          return { ok: true, error: '' };
+        }
+        return {
+          ok: false,
+          error:
+            'Order update was not saved (0 rows updated — check Supabase RLS UPDATE policy or order ID)',
+        };
+      }
+
+      lastErr = error;
+      if (!isMissingColumnError(error)) {
+        return { ok: false, error: extractSupabaseError(error) };
+      }
+    }
+
+    return { ok: false, error: extractSupabaseError(lastErr) };
+  };
+
   const mergeTrackingIntoOrders = (
     ordList: OrderRecord[],
     trackingMap: OrderTrackingMap,
@@ -1147,9 +1211,27 @@ export default function App() {
               latestTrackingMap,
               latestOrderMetaMap
             );
+            const nowOrdMs = Date.now();
             const uniqueOrders = Array.from(
               new Map(mergedOrds.map((o, i) => [o.id || `ord-${i}`, o])).values()
-            );
+            ).map((co) => {
+              const pending = pendingSavedOrdersRef.current.get(co.id);
+              if (!pending) return co;
+              if (pending.expiresAt <= nowOrdMs) {
+                pendingSavedOrdersRef.current.delete(co.id);
+                return co;
+              }
+              if (
+                co.status === pending.order.status &&
+                (co.cancel_reason || '') === (pending.order.cancel_reason || '') &&
+                (co.cancelled_by || '') === (pending.order.cancelled_by || '') &&
+                (co.tracking_id || '') === (pending.order.tracking_id || '')
+              ) {
+                pendingSavedOrdersRef.current.delete(co.id);
+                return { ...pending.order, ...co };
+              }
+              return pending.order;
+            });
             setOrders(uniqueOrders);
           } else if (
             Object.keys(latestTrackingMap).length > 0 ||
@@ -2383,23 +2465,41 @@ export default function App() {
     };
   };
 
-  const getProductsAfterStockRestore = (orderToCancel: OrderRecord): Product[] | null => {
+  const getProductsAfterStockRestore = (
+    orderToCancel: OrderRecord
+  ): { nextProducts: Product[]; changedProducts: Product[] } | null => {
     if (orderToCancel.status === 'Cancelled') return null;
-    const next = products.map((p) => {
+    const changedProducts: Product[] = [];
+    const nextProducts = products.map((p) => {
       const totalRestoreQty = orderToCancel.items
         .filter((it) => String(it.id) === String(p.id))
         .reduce((sum, it) => sum + Number(it.qty || 1), 0);
       if (!totalRestoreQty) return p;
-      return { ...p, stock: Number(p.stock) + totalRestoreQty };
+      const updatedProd = { ...p, stock: Number(p.stock) + totalRestoreQty };
+      changedProducts.push(updatedProd);
+      pendingSavedProductsRef.current.set(updatedProd.id, {
+        product: updatedProd,
+        expiresAt: Date.now() + 30_000,
+      });
+      return updatedProd;
     });
-    setProducts(next);
-    return next;
+    if (changedProducts.length > 0) {
+      setProducts(nextProducts);
+    }
+    return { nextProducts, changedProducts };
   };
 
   const handleCustomerCancelOrder = async (orderId: string, reason: string) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target || target.status === 'Cancelled') return;
-    const restoredProducts = getProductsAfterStockRestore(target);
+
+    const prevProducts = products;
+    const prevOrderMetaMap = orderMetaMap;
+    const prevWalletBalances = walletBalances;
+    const prevReferralRecords = referralRecords;
+
+    cloudPullEpochRef.current += 1;
+    const restored = getProductsAfterStockRestore(target);
     const rw = applyReferralAndWalletOnStatusChange(orderId, target, 'Cancelled');
 
     const now = new Date().toISOString();
@@ -2412,45 +2512,91 @@ export default function App() {
       updated_at: now,
     };
 
+    pendingSavedOrdersRef.current.set(orderId, {
+      order: updatedOrder,
+      expiresAt: Date.now() + 30_000,
+    });
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+
+    if (!sbClientRef.current) {
+      showToast(
+        lang === 'hi'
+          ? `ऑर्डर ${orderId} रद्द कर दिया गया`
+          : `Order ${orderId} cancelled & stock restored`,
+        'info'
+      );
+      return;
+    }
+
+    const res = await persistOrderUpdateToCloud(sbClientRef.current, updatedOrder);
+    if (!res.ok) {
+      pendingSavedOrdersRef.current.delete(orderId);
+      restored?.changedProducts.forEach((cp) => {
+        pendingSavedProductsRef.current.delete(cp.id);
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? target : o)));
+      setProducts(prevProducts);
+      setOrderMetaMap(prevOrderMetaMap);
+      setWalletBalances(prevWalletBalances);
+      setReferralRecords(prevReferralRecords);
+      setCloudError(res.error);
+      showToast(
+        lang === 'hi'
+          ? `ऑर्डर रद्द नहीं हो सका: ${res.error}`
+          : `Could not cancel order: ${res.error}`,
+        'error'
+      );
+      return;
+    }
+
+    setCloudError('');
     showToast(
-      lang === 'hi' ? `ऑर्डर ${orderId} रद्द कर दिया गया` : `Order ${orderId} cancelled & stock restored`,
+      lang === 'hi'
+        ? `ऑर्डर ${orderId} रद्द कर दिया गया`
+        : `Order ${orderId} cancelled & stock restored`,
       'info'
     );
-    if (sbClientRef.current) {
+
+    if (restored && restored.changedProducts.length > 0) {
       try {
-        const { error: ordErr } = await sbClientRef.current
-          .from('zivora_orders')
-          .update(toDbOrder(updatedOrder))
-          .eq('id', orderId);
-        if (ordErr) throw ordErr;
-        if (restoredProducts) {
-          const { error: prodErr } = await sbClientRef.current
-            .from('zivora_products')
-            .upsert(restoredProducts.map(toDbProduct));
-          if (prodErr) throw prodErr;
+        const stockResults = await Promise.all(
+          restored.changedProducts.map((cp) =>
+            sbClientRef.current!
+              .from('zivora_products')
+              .update({ stock: cp.stock })
+              .eq('id', cp.id)
+          )
+        );
+        const failedStock = stockResults.find((r) => r.error);
+        if (failedStock?.error) {
+          setCloudError(extractSupabaseError(failedStock.error));
         }
-        if (rw.changed) {
-          await syncStoreStateToCloud(
-            categories,
-            coupons,
-            settings,
-            lifecycleConfig,
-            tickets,
-            visitedCustomers,
-            returnRequests,
-            orderTrackingMap,
-            customerAddresses,
-            stockNotifyRequests,
-            productVariantsMap,
-            undefined,
-            {
-              orderMetaMap: rw.nextOrderMetaMap,
-              walletBalances: rw.nextWalletBalances,
-              referralRecords: rw.nextReferralRecords,
-            }
-          );
-        }
+      } catch (err) {
+        setCloudError(extractSupabaseError(err));
+      }
+    }
+
+    if (rw.changed) {
+      try {
+        await syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
+          productVariantsMap,
+          undefined,
+          {
+            orderMetaMap: rw.nextOrderMetaMap,
+            walletBalances: rw.nextWalletBalances,
+            referralRecords: rw.nextReferralRecords,
+          }
+        );
       } catch (err) {
         setCloudError(extractSupabaseError(err));
       }
@@ -2464,9 +2610,16 @@ export default function App() {
   ) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
-    let restoredProducts: Product[] | null = null;
+
+    const prevProducts = products;
+    const prevOrderMetaMap = orderMetaMap;
+    const prevWalletBalances = walletBalances;
+    const prevReferralRecords = referralRecords;
+
+    cloudPullEpochRef.current += 1;
+    let restored: { nextProducts: Product[]; changedProducts: Product[] } | null = null;
     if (newStatus === 'Cancelled') {
-      restoredProducts = getProductsAfterStockRestore(target);
+      restored = getProductsAfterStockRestore(target);
     }
     const rw = applyReferralAndWalletOnStatusChange(orderId, target, newStatus);
 
@@ -2485,46 +2638,78 @@ export default function App() {
         : {}),
     };
 
+    pendingSavedOrdersRef.current.set(orderId, {
+      order: updated,
+      expiresAt: Date.now() + 30_000,
+    });
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
+
+    if (!sbClientRef.current) {
+      showToast(`Order ${orderId} marked ${newStatus}`, 'success');
+      return;
+    }
+
+    const res = await persistOrderUpdateToCloud(sbClientRef.current, updated);
+    if (!res.ok) {
+      pendingSavedOrdersRef.current.delete(orderId);
+      restored?.changedProducts.forEach((cp) => {
+        pendingSavedProductsRef.current.delete(cp.id);
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? target : o)));
+      setProducts(prevProducts);
+      setOrderMetaMap(prevOrderMetaMap);
+      setWalletBalances(prevWalletBalances);
+      setReferralRecords(prevReferralRecords);
+      setCloudError(res.error);
+      showToast(`Could not update order: ${res.error}`, 'error');
+      return;
+    }
+
+    setCloudError('');
     showToast(`Order ${orderId} marked ${newStatus}`, 'success');
-    if (sbClientRef.current) {
+
+    if (restored && restored.changedProducts.length > 0) {
       try {
-        const { error: ordErr } = await sbClientRef.current
-          .from('zivora_orders')
-          .update(toDbOrder(updated))
-          .eq('id', orderId);
-        if (ordErr) throw ordErr;
-        if (restoredProducts) {
-          const { error: prodErr } = await sbClientRef.current
-            .from('zivora_products')
-            .upsert(restoredProducts.map(toDbProduct));
-          if (prodErr) throw prodErr;
-        }
-        if (rw.changed) {
-          await syncStoreStateToCloud(
-            categories,
-            coupons,
-            settings,
-            lifecycleConfig,
-            tickets,
-            visitedCustomers,
-            returnRequests,
-            orderTrackingMap,
-            customerAddresses,
-            stockNotifyRequests,
-            productVariantsMap,
-            undefined,
-            {
-              orderMetaMap: rw.nextOrderMetaMap,
-              walletBalances: rw.nextWalletBalances,
-              referralRecords: rw.nextReferralRecords,
-            }
-          );
+        const stockResults = await Promise.all(
+          restored.changedProducts.map((cp) =>
+            sbClientRef.current!
+              .from('zivora_products')
+              .update({ stock: cp.stock })
+              .eq('id', cp.id)
+          )
+        );
+        const failedStock = stockResults.find((r) => r.error);
+        if (failedStock?.error) {
+          setCloudError(extractSupabaseError(failedStock.error));
         }
       } catch (err) {
-        const msg = extractSupabaseError(err);
-        setCloudError(msg);
-        showToast(`Cloud sync failed: ${msg}`, 'error');
+        setCloudError(extractSupabaseError(err));
+      }
+    }
+
+    if (rw.changed) {
+      try {
+        await syncStoreStateToCloud(
+          categories,
+          coupons,
+          settings,
+          lifecycleConfig,
+          tickets,
+          visitedCustomers,
+          returnRequests,
+          orderTrackingMap,
+          customerAddresses,
+          stockNotifyRequests,
+          productVariantsMap,
+          undefined,
+          {
+            orderMetaMap: rw.nextOrderMetaMap,
+            walletBalances: rw.nextWalletBalances,
+            referralRecords: rw.nextReferralRecords,
+          }
+        );
+      } catch (err) {
+        setCloudError(extractSupabaseError(err));
       }
     }
   };
@@ -2540,6 +2725,7 @@ export default function App() {
   ) => {
     const target = orders.find((o) => o.id === orderId);
     if (!target) return;
+    cloudPullEpochRef.current += 1;
     const nextStatus = tracking.status || target.status;
     const rw = applyReferralAndWalletOnStatusChange(orderId, target, nextStatus);
     const now = new Date().toISOString();
@@ -2599,9 +2785,12 @@ export default function App() {
       setSellerFulfillments(nextFulfillments);
     }
 
+    pendingSavedOrdersRef.current.set(orderId, {
+      order: updated,
+      expiresAt: Date.now() + 30_000,
+    });
     setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
     setOrderTrackingMap(nextTrackingMap);
-    showToast(`Tracking details saved for ${orderId}`, 'success');
 
     syncStoreStateToCloud(
       categories,
@@ -2625,30 +2814,20 @@ export default function App() {
         : undefined
     );
 
-    if (sbClientRef.current) {
-      try {
-        const { error: ordErr } = await sbClientRef.current
-          .from('zivora_orders')
-          .update(toDbOrder(updated))
-          .eq('id', orderId);
-        if (ordErr) {
-          const msg = extractSupabaseError(ordErr).toLowerCase();
-          if (msg.includes('column') || msg.includes('pgrst204') || msg.includes('schema cache')) {
-            const { error: legacyErr } = await sbClientRef.current
-              .from('zivora_orders')
-              .update(toDbOrderLegacy(updated))
-              .eq('id', orderId);
-            if (legacyErr) throw legacyErr;
-          } else {
-            throw ordErr;
-          }
-        }
-      } catch (err) {
-        const msg = extractSupabaseError(err);
-        setCloudError(msg);
-        showToast(`Cloud sync failed: ${msg}`, 'error');
-      }
+    if (!sbClientRef.current) {
+      showToast(`Tracking details saved for ${orderId}`, 'success');
+      return;
     }
+
+    const res = await persistOrderUpdateToCloud(sbClientRef.current, updated);
+    if (!res.ok) {
+      pendingSavedOrdersRef.current.delete(orderId);
+      setCloudError(res.error);
+      showToast(`Cloud sync failed: ${res.error}`, 'error');
+      return;
+    }
+    setCloudError('');
+    showToast(`Tracking details saved for ${orderId}`, 'success');
   };
 
   const handleDeleteOrder = async (orderId: string) => {
