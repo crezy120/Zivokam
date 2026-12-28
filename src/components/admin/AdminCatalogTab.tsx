@@ -156,6 +156,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [care, setCare] = useState('');
   const [description, setDescription] = useState('');
   const [returnPolicy, setReturnPolicy] = useState('');
+  const [noCoupons, setNoCoupons] = useState(false);
 
   const [prodFilter, setProdFilter] = useState('');
   const [stockFilter, setStockFilter] = useState<'ALL' | 'OUT' | 'LOW' | 'DEMAND'>('ALL');
@@ -416,6 +417,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setCare('');
     setDescription('');
     setReturnPolicy('');
+    setNoCoupons(false);
   };
 
   const startEditProduct = (p: Product) => {
@@ -443,6 +445,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setCare(s3.value);
     setDescription(p.description || '');
     setReturnPolicy(p.return_policy || '');
+    setNoCoupons(Boolean(p.noCoupons));
     window.scrollTo({ top: 240, behavior: 'smooth' });
   };
 
@@ -526,6 +529,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           care: encodeProductSpec(spec3Label, care, DEFAULT_SPEC_LABELS.s3),
           description: description.trim(),
           return_policy: returnPolicy.trim(),
+          noCoupons,
         },
         editingId || undefined
       );
@@ -1658,6 +1662,24 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           </div>
         </div>
 
+        <label className="flex items-start gap-3 p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={noCoupons}
+            onChange={(e) => setNoCoupons(e.target.checked)}
+            className="mt-0.5 w-4 h-4 accent-amber-600 rounded shrink-0"
+          />
+          <div className="space-y-0.5">
+            <span className="text-xs font-extrabold text-amber-950 block">
+              Disable Coupons on This Product (Sale / Combo Price)
+            </span>
+            <span className="text-[11px] font-medium text-amber-800 block leading-snug">
+              Jab ye ON hoga, is product par koi bhi coupon (WELCOME, ZIVO, ONLINE30, etc.) apply
+              nahi hoga — chahe price kuch bhi ho. Baaki normal products par coupons chalte rahenge.
+            </span>
+          </div>
+        </label>
+
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1843,6 +1865,11 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           Stock: <strong>{p.stock}</strong>
                         </span>
                       )}
+                      {p.noCoupons && (
+                        <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold">
+                          NO COUPON
+                        </span>
+                      )}
                     </p>
                     {p.color_variants && p.color_variants.length > 0 && (
                       <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">
@@ -1913,6 +1940,21 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                       className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-700"
                     >
                       Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { id: _pid, reviews: _revs, ...rest } = p;
+                        void onSaveProduct({ ...rest, noCoupons: !p.noCoupons }, p.id);
+                      }}
+                      title="Toggle whether coupons can apply on this product"
+                      className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition ${
+                        p.noCoupons
+                          ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-amber-300 hover:text-amber-800'
+                      }`}
+                    >
+                      {p.noCoupons ? 'Coupons OFF' : 'Allow Coupon'}
                     </button>
                     <button
                       type="button"

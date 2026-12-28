@@ -465,7 +465,8 @@ export const AdminSellersTab: React.FC<AdminSellersTabProps> = ({
       'Pincode',
       'Full Pickup Address',
       'UPI ID',
-      'Bank Details',
+      'Bank Account Number',
+      'IFSC Code',
       'GSTIN / Enrolment ID',
       'Products Listed',
       'Unpaid RTO Count',
@@ -489,8 +490,9 @@ export const AdminSellersTab: React.FC<AdminSellersTabProps> = ({
       s.pickupState,
       s.pickupPincode,
       s.pickupAddress,
-      s.upiId,
-      s.bankDetails || '',
+      s.upiId || '',
+      s.bankAccountNumber || s.bankDetails || '',
+      s.bankIfscCode || '',
       s.gstOrPan || '',
       products.filter((p) => p.sellerId === s.id).length,
       s.unpaidRtoCount,
@@ -1100,9 +1102,34 @@ export const AdminSellersTab: React.FC<AdminSellersTabProps> = ({
                             {' '}
                             · Email: <strong>{s.email}</strong>
                           </>
-                        ) : null}{' '}
-                        · UPI: <strong className="font-mono">{s.upiId}</strong>
-                        {s.bankDetails ? ` · Bank: ${s.bankDetails}` : ''}
+                        ) : null}
+                        {s.upiId ? (
+                          <>
+                            {' '}
+                            · UPI: <strong className="font-mono">{s.upiId}</strong>
+                          </>
+                        ) : null}
+                        {s.bankAccountNumber || s.bankIfscCode ? (
+                          <>
+                            {s.bankAccountNumber ? (
+                              <>
+                                {' '}
+                                · A/C:{' '}
+                                <strong className="font-mono tabular-nums">
+                                  {s.bankAccountNumber}
+                                </strong>
+                              </>
+                            ) : null}
+                            {s.bankIfscCode ? (
+                              <>
+                                {' '}
+                                · IFSC: <strong className="font-mono">{s.bankIfscCode}</strong>
+                              </>
+                            ) : null}
+                          </>
+                        ) : s.bankDetails ? (
+                          <> · Bank: {s.bankDetails}</>
+                        ) : null}
                       </p>
 
                       {(s.panNumber || s.panName || s.gstOrPan) && (

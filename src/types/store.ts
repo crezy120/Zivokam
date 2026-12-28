@@ -72,6 +72,7 @@ export interface Product {
   weightGrams?: number;
   approvalStatus?: ProductApprovalStatus;
   rejectionReason?: string;
+  noCoupons?: boolean;
 }
 
 export interface CartItem {
@@ -86,6 +87,7 @@ export interface CartItem {
   sellerId?: string;
   sellerShopName?: string;
   weightGrams?: number;
+  noCoupons?: boolean;
 }
 
 export type SellerAccountStatus =
@@ -125,6 +127,8 @@ export interface SellerAccount {
   pickupPincode: string;
   upiId: string;
   bankDetails?: string;
+  bankAccountNumber?: string;
+  bankIfscCode?: string;
   gstOrPan?: string;
   categoryFocus: string;
   customCategoryNote?: string;

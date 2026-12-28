@@ -118,14 +118,28 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   const [addressLabel, setAddressLabel] = useState<'Home' | 'Work' | 'Other'>('Home');
 
   const subtotal = cart.reduce((sum, item) => sum + Number(item.price) * Number(item.qty), 0);
+  const isCartItemCouponBlocked = (item: CartItem): boolean => {
+    const liveProd = products.find((p) => p.id === item.id);
+    return liveProd ? Boolean(liveProd.noCoupons) : Boolean(item.noCoupons);
+  };
+  const couponEligibleSubtotal = cart.reduce(
+    (sum, item) =>
+      isCartItemCouponBlocked(item) ? sum : sum + Number(item.price) * Number(item.qty),
+    0
+  );
+  const hasBlockedCouponItems = cart.some((item) => isCartItemCouponBlocked(item));
+  const allItemsBlockCoupons = cart.length > 0 && couponEligibleSubtotal <= 0;
+
   const baseShipping = Math.max(0, Number(settings.shippingCharge ?? 0));
   const freeAbove = Math.max(0, Number(settings.freeDeliveryAbove ?? 0));
   const shipping = subtotal > 0 ? (freeAbove > 0 && subtotal >= freeAbove ? 0 : baseShipping) : 0;
 
   const activeCoupons = coupons.filter((c) => c.active !== false);
-  const bestOnlineCoupon =
-    activeCoupons.find((c) => c.paymentScope === 'UPI' && subtotal >= Number(c.minOrder || 0)) ||
-    activeCoupons.find((c) => c.paymentScope === 'UPI');
+  const bestOnlineCoupon = allItemsBlockCoupons
+    ? undefined
+    : activeCoupons.find(
+        (c) => c.paymentScope === 'UPI' && couponEligibleSubtotal >= Number(c.minOrder || 0)
+      ) || activeCoupons.find((c) => c.paymentScope === 'UPI');
 
   const activeCustomerPhones = Array.from(
     new Set(
@@ -160,7 +174,8 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     Boolean(
       c &&
         c.active !== false &&
-        subtotal >= Number(c.minOrder || 0) &&
+        couponEligibleSubtotal > 0 &&
+        couponEligibleSubtotal >= Number(c.minOrder || 0) &&
         !(c.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY') &&
         !getCouponCustomerBlockMsg(c)
     );
@@ -206,7 +221,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     (sum, c) => sum + Number(c.discount || 0),
     0
   );
-  const discount = Math.min(subtotal, rawTotalDiscount);
+  const discount = Math.min(couponEligibleSubtotal, rawTotalDiscount);
   const configuredCodFee = Math.max(0, Number(settings.codExtraFee ?? 29));
   const codFee = paymentMode === 'COD' && subtotal > 0 ? configuredCodFee : 0;
   const availableWallet = user ? Math.max(0, Math.round(Number(walletBalance) || 0)) : 0;
@@ -453,14 +468,29 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       return;
     }
 
+    if (allItemsBlockCoupons) {
+      const noCouponErr =
+        lang === 'hi'
+          ? 'इस ऑफर/कॉम्बो प्रोडक्ट पर कोई कूपन लागू नहीं होता।'
+          : 'Coupons are not applicable on the offer/combo items in your cart.';
+      setCouponMsg({ text: noCouponErr, ok: false });
+      onToast(noCouponErr, 'info');
+      return;
+    }
+
     const blockErr = getCouponCustomerBlockMsg(match);
     if (blockErr) {
       setCouponMsg({ text: blockErr, ok: false });
       onToast(blockErr, 'error');
       return;
     }
-    if (subtotal < Number(match.minOrder || 0)) {
-      setCouponMsg({ text: t.minOrderCoupon(match.minOrder, match.code), ok: false });
+    if (couponEligibleSubtotal < Number(match.minOrder || 0)) {
+      const msg = hasBlockedCouponItems
+        ? lang === 'hi'
+          ? `${match.code} के लिए कॉम्बो/ऑफर आइटम छोड़कर कम से कम ₹${match.minOrder} का सामान चाहिए (अभी ₹${couponEligibleSubtotal})।`
+          : `${match.code} requires ₹${match.minOrder} in coupon-eligible items (currently ₹${couponEligibleSubtotal}, excluding offer/combo items).`
+        : t.minOrderCoupon(match.minOrder, match.code);
+      setCouponMsg({ text: msg, ok: false });
       return;
     }
     if (match.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY') {
@@ -475,7 +505,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     // Check against eligible active coupons (ignoring UPI restriction if forceSwitchOnline switched to RAZORPAY)
     const currentlyActive = rawSelectedCoupons.filter((c) => {
       if (c.active === false) return false;
-      if (subtotal < Number(c.minOrder || 0)) return false;
+      if (couponEligibleSubtotal <= 0 || couponEligibleSubtotal < Number(c.minOrder || 0)) {
+        return false;
+      }
       if (getCouponCustomerBlockMsg(c)) return false;
       if (c.paymentScope === 'UPI' && paymentMode !== 'RAZORPAY' && !forceSwitchOnline) return false;
       return true;
@@ -1137,81 +1169,98 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   <label className="text-xs font-bold text-slate-700 block">
                     {t.applyCouponCode}
                   </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={couponInput}
-                      onChange={(e) => setCouponInput(e.target.value)}
-                      placeholder="e.g. ZIVOKAM10"
-                      className="flex-1 px-3 py-2 text-xs font-bold uppercase bg-white border border-slate-200 rounded-lg outline-none focus:border-brand"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleApplyCouponClick}
-                      className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold"
-                    >
-                      {t.applyBtn}
-                    </button>
-                  </div>
-                  {activeCoupons.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {activeCoupons.map((c, idx) => {
-                        const isApplied = rawSelectedCoupons.some(
-                          (sel) => sel.code.trim().toUpperCase() === c.code.trim().toUpperCase()
-                        );
-                        const blockErr = getCouponCustomerBlockMsg(c);
-                        return (
-                          <button
-                            key={`${c.code}-${idx}`}
-                            type="button"
-                            onClick={() => {
-                              setCouponInput(c.code);
-                              applyCouponCandidate(c, true);
-                            }}
-                            className={`text-left px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
-                              blockErr
-                                ? 'bg-slate-100 border-slate-200 text-slate-400 line-through'
-                                : isApplied
-                                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                                : 'bg-white border-slate-200 text-slate-700 hover:border-brand'
-                            }`}
-                          >
-                            <span className="font-mono">{c.code}</span> · ₹{c.discount} OFF
-                            {c.paymentScope === 'UPI' && (
-                              <span className="ml-1 text-amber-700">({t.upiOnlyCouponTag})</span>
-                            )}
-                            {c.firstOrderOnly && !blockErr && (
-                              <span className="ml-1 text-indigo-700">({t.firstOrderOnlyTag})</span>
-                            )}
-                            {!c.firstOrderOnly && c.oncePerCustomer && !blockErr && (
-                              <span className="ml-1 text-rose-700">({t.oncePerCustomerTag})</span>
-                            )}
-                            {c.stackable && !blockErr && (
-                              <span className="ml-1 text-emerald-700">+</span>
-                            )}
-                            {blockErr && (
-                              <span className="ml-1 no-underline inline-block text-rose-600">
-                                ({t.couponUsedBadge})
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                  {allItemsBlockCoupons ? (
+                    <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                      {lang === 'hi'
+                        ? 'इस स्पेशल ऑफर/कॉम्बो आइटम पर पहले से बेस्ट कीमत है — इसलिए कोई कूपन लागू नहीं होगा।'
+                        : 'Already at special offer/combo price — coupons are disabled on this item.'}
                     </div>
-                  )}
-                  {couponMsg && (
-                    <p
-                      className={`text-[11px] font-semibold ${
-                        couponMsg.ok ? 'text-emerald-700' : 'text-rose-600'
-                      }`}
-                    >
-                      {couponMsg.text}
-                    </p>
+                  ) : (
+                    <>
+                      {hasBlockedCouponItems && (
+                        <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                          {lang === 'hi'
+                            ? `कॉम्बो/ऑफर आइटम छोड़कर केवल ₹${couponEligibleSubtotal} के सामान पर कूपन लागू होगा।`
+                            : `Offer/combo items excluded — coupons apply only to ₹${couponEligibleSubtotal} eligible items.`}
+                        </p>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={couponInput}
+                          onChange={(e) => setCouponInput(e.target.value)}
+                          placeholder="e.g. ZIVOKAM10"
+                          className="flex-1 px-3 py-2 text-xs font-bold uppercase bg-white border border-slate-200 rounded-lg outline-none focus:border-brand"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleApplyCouponClick}
+                          className="px-3.5 py-2 rounded-lg bg-slate-900 text-white text-xs font-bold"
+                        >
+                          {t.applyBtn}
+                        </button>
+                      </div>
+                      {activeCoupons.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {activeCoupons.map((c, idx) => {
+                            const isApplied = rawSelectedCoupons.some(
+                              (sel) => sel.code.trim().toUpperCase() === c.code.trim().toUpperCase()
+                            );
+                            const blockErr = getCouponCustomerBlockMsg(c);
+                            return (
+                              <button
+                                key={`${c.code}-${idx}`}
+                                type="button"
+                                onClick={() => {
+                                  setCouponInput(c.code);
+                                  applyCouponCandidate(c, true);
+                                }}
+                                className={`text-left px-2.5 py-1 rounded-lg border text-[10px] font-bold transition ${
+                                  blockErr
+                                    ? 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                                    : isApplied
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                                    : 'bg-white border-slate-200 text-slate-700 hover:border-brand'
+                                }`}
+                              >
+                                <span className="font-mono">{c.code}</span> · ₹{c.discount} OFF
+                                {c.paymentScope === 'UPI' && (
+                                  <span className="ml-1 text-amber-700">({t.upiOnlyCouponTag})</span>
+                                )}
+                                {c.firstOrderOnly && !blockErr && (
+                                  <span className="ml-1 text-indigo-700">({t.firstOrderOnlyTag})</span>
+                                )}
+                                {!c.firstOrderOnly && c.oncePerCustomer && !blockErr && (
+                                  <span className="ml-1 text-rose-700">({t.oncePerCustomerTag})</span>
+                                )}
+                                {c.stackable && !blockErr && (
+                                  <span className="ml-1 text-emerald-700">+</span>
+                                )}
+                                {blockErr && (
+                                  <span className="ml-1 no-underline inline-block text-rose-600">
+                                    ({t.couponUsedBadge})
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      {couponMsg && (
+                        <p
+                          className={`text-[11px] font-semibold ${
+                            couponMsg.ok ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
+                        >
+                          {couponMsg.text}
+                        </p>
+                      )}
+                    </>
                   )}
                 </div>
 
                 {/* Referral Invite Banner */}
-                {activeReferralCode ? (
+                {activeReferralCode && !allItemsBlockCoupons ? (
                   <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-start gap-2 text-[11px] text-emerald-950">
                     <Gift className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                     <div>

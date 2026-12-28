@@ -241,7 +241,13 @@ function toDbProduct(
   prod: Product
 ): Omit<
   Product,
-  'color_variants' | 'sellerId' | 'sellerShopName' | 'weightGrams' | 'approvalStatus' | 'rejectionReason'
+  | 'color_variants'
+  | 'sellerId'
+  | 'sellerShopName'
+  | 'weightGrams'
+  | 'approvalStatus'
+  | 'rejectionReason'
+  | 'noCoupons'
 > {
   const {
     color_variants: _omitVariants,
@@ -250,6 +256,7 @@ function toDbProduct(
     weightGrams: _s3,
     approvalStatus: _s4,
     rejectionReason: _s5,
+    noCoupons: _s6,
     ...rest
   } = prod;
   return rest;
@@ -258,11 +265,14 @@ function toDbProduct(
 function mergeMetadataIntoProducts(
   prodList: Product[],
   variantsMap: ProductVariantsMap,
-  sellerMetaMap: ProductSellerMetaMap
+  sellerMetaMap: ProductSellerMetaMap,
+  noCouponIds: string[] = []
 ): Product[] {
+  const noCouponSet = new Set(noCouponIds.filter(Boolean));
   return prodList.map((p) => {
     const mappedVariants = variantsMap[p.id];
     const mappedSeller = sellerMetaMap[p.id];
+    const isNoCoupon = noCouponSet.has(p.id);
     return {
       ...p,
       ...(Array.isArray(mappedVariants) && mappedVariants.length > 0
@@ -277,6 +287,7 @@ function mergeMetadataIntoProducts(
             rejectionReason: mappedSeller.rejectionReason,
           }
         : {}),
+      ...(isNoCoupon ? { noCoupons: true } : { noCoupons: false }),
     };
   });
 }
@@ -314,11 +325,24 @@ export default function App() {
   const [productSellerMetaMap, setProductSellerMetaMap] = useState<ProductSellerMetaMap>(() =>
     loadJson(STORAGE_KEYS.PRODUCT_SELLER_META, {})
   );
+  const [noCouponProductIds, setNoCouponProductIds] = useState<string[]>(() => {
+    const raw = loadJson<unknown>(STORAGE_KEYS.NO_COUPON_PRODUCTS, []);
+    return Array.isArray(raw) ? raw.map((x) => String(x || '').trim()).filter(Boolean) : [];
+  });
   const [products, setProducts] = useState<Product[]>(() => {
     const cachedProds = loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS);
     const cachedVariants = loadJson<ProductVariantsMap>(STORAGE_KEYS.PRODUCT_VARIANTS, {});
     const cachedSellerMeta = loadJson<ProductSellerMetaMap>(STORAGE_KEYS.PRODUCT_SELLER_META, {});
-    return mergeMetadataIntoProducts(cachedProds, cachedVariants, cachedSellerMeta);
+    const cachedNoCouponRaw = loadJson<unknown>(STORAGE_KEYS.NO_COUPON_PRODUCTS, []);
+    const cachedNoCouponIds = Array.isArray(cachedNoCouponRaw)
+      ? cachedNoCouponRaw.map((x) => String(x || '').trim()).filter(Boolean)
+      : [];
+    return mergeMetadataIntoProducts(
+      cachedProds,
+      cachedVariants,
+      cachedSellerMeta,
+      cachedNoCouponIds
+    );
   });
   const [orderMetaMap, setOrderMetaMap] = useState<OrderMetaMap>(() =>
     loadJson(STORAGE_KEYS.ORDER_META, {})
@@ -532,6 +556,10 @@ export default function App() {
   useEffect(
     () => saveJson(STORAGE_KEYS.PRODUCT_SELLER_META, productSellerMetaMap),
     [productSellerMetaMap]
+  );
+  useEffect(
+    () => saveJson(STORAGE_KEYS.NO_COUPON_PRODUCTS, noCouponProductIds),
+    [noCouponProductIds]
   );
   useEffect(() => saveJson(STORAGE_KEYS.MARKETPLACE_CONFIG, marketplaceConfig), [marketplaceConfig]);
   useEffect(() => saveJson(STORAGE_KEYS.SELLERS, sellers), [sellers]);
@@ -1006,6 +1034,9 @@ export default function App() {
     referralRecords,
   };
 
+  const noCouponIdsRef = useRef<string[]>(noCouponProductIds);
+  noCouponIdsRef.current = noCouponProductIds;
+
   const pullFromCloudWithClient = useCallback(
     async (client: SupabaseClient, silent = false) => {
       const pullEpoch = cloudPullEpochRef.current;
@@ -1032,6 +1063,7 @@ export default function App() {
         let latestTrackingMap: OrderTrackingMap = {};
         let latestVariantsMap: ProductVariantsMap = {};
         let latestSellerMetaMap: ProductSellerMetaMap = marketplaceSnapshotRef.current.productSellerMetaMap;
+        let latestNoCouponIds: string[] = noCouponIdsRef.current;
         let latestOrderMetaMap: OrderMetaMap = walletReferralSnapshotRef.current.orderMetaMap;
         if (stateRow?.payload) {
           const p = stateRow.payload as {
@@ -1046,6 +1078,7 @@ export default function App() {
             customerAddresses?: CustomerAddressBook;
             stockNotifyRequests?: StockNotifyMap;
             productVariantsMap?: ProductVariantsMap;
+            noCouponProductIds?: string[];
             marketplaceConfig?: MarketplaceConfig;
             sellers?: SellerAccount[];
             productSellerMetaMap?: ProductSellerMetaMap;
@@ -1128,6 +1161,13 @@ export default function App() {
             latestSellerMetaMap = p.productSellerMetaMap;
             setProductSellerMetaMap(p.productSellerMetaMap);
           }
+          if (Array.isArray(p.noCouponProductIds)) {
+            latestNoCouponIds = Array.from(
+              new Set(p.noCouponProductIds.map((x) => String(x || '').trim()).filter(Boolean))
+            );
+            noCouponIdsRef.current = latestNoCouponIds;
+            setNoCouponProductIds(latestNoCouponIds);
+          }
           if (Array.isArray(p.categoryRequests)) {
             setCategoryRequests(p.categoryRequests);
           }
@@ -1169,7 +1209,8 @@ export default function App() {
             const normalizedCloud = mergeMetadataIntoProducts(
               prodRows.map(normalizeProductRow),
               latestVariantsMap,
-              latestSellerMetaMap
+              latestSellerMetaMap,
+              latestNoCouponIds
             );
             const cloudIds = new Set(normalizedCloud.map((cp) => cp.id));
 
@@ -1423,6 +1464,7 @@ export default function App() {
           customerAddresses: nextCustomerAddresses,
           stockNotifyRequests: nextStockNotifyRequests,
           productVariantsMap: nextProductVariants,
+          noCouponProductIds: noCouponIdsRef.current,
           marketplaceConfig: marketplaceOverrides?.marketplaceConfig ?? snap.marketplaceConfig,
           sellers: marketplaceOverrides?.sellers ?? snap.sellers,
           productSellerMetaMap:
@@ -1465,6 +1507,7 @@ export default function App() {
           customerAddresses,
           stockNotifyRequests,
           productVariantsMap,
+          noCouponProductIds: noCouponIdsRef.current,
           marketplaceConfig,
           sellers,
           productSellerMetaMap,
@@ -1580,6 +1623,7 @@ export default function App() {
           ...(prod.sellerId ? { sellerId: prod.sellerId } : {}),
           ...(prod.sellerShopName ? { sellerShopName: prod.sellerShopName } : {}),
           ...(prod.weightGrams ? { weightGrams: prod.weightGrams } : {}),
+          ...(prod.noCoupons ? { noCoupons: true } : {}),
         },
       ];
     });
@@ -2058,6 +2102,21 @@ export default function App() {
 
     let nextCoupons = coupons;
     if (redeemedCodes.length > 0 && payload.discount > 0) {
+      const couponEligibleSubtotal = cart.reduce((sum, item) => {
+        const liveProd = products.find((p) => p.id === item.id);
+        const blocked = liveProd ? Boolean(liveProd.noCoupons) : Boolean(item.noCoupons);
+        return blocked ? sum : sum + Number(item.price || 0) * Number(item.qty || 0);
+      }, 0);
+      if (payload.discount > couponEligibleSubtotal) {
+        setAppliedCoupon(null);
+        showToast(
+          lang === 'hi'
+            ? 'इस ऑफर/कॉम्बो प्रोडक्ट पर कूपन लागू नहीं होता — कृपया बिना कूपन के ऑर्डर करें।'
+            : 'Coupons cannot be applied to offer/combo items in your cart — please remove the coupon and retry.',
+          'error'
+        );
+        return false;
+      }
       for (const redeemedCode of redeemedCodes) {
         const targetCoupon = nextCoupons.find((c) => c.code.trim().toUpperCase() === redeemedCode);
         if (targetCoupon && (targetCoupon.oncePerCustomer || targetCoupon.firstOrderOnly)) {
@@ -3277,6 +3336,16 @@ export default function App() {
       delete nextVariantsMap[savedProd.id];
     }
 
+    const nextNoCouponSet = new Set(noCouponIdsRef.current);
+    if (savedProd.noCoupons) {
+      nextNoCouponSet.add(savedProd.id);
+    } else {
+      nextNoCouponSet.delete(savedProd.id);
+    }
+    const nextNoCouponIds = Array.from(nextNoCouponSet);
+    noCouponIdsRef.current = nextNoCouponIds;
+    setNoCouponProductIds(nextNoCouponIds);
+
     pendingSavedProductsRef.current.set(savedProd.id, {
       product: savedProd,
       expiresAt: Date.now() + 25_000,
@@ -3447,6 +3516,9 @@ export default function App() {
     delete nextVariantsMap[productId];
     const nextSellerMetaMap: ProductSellerMetaMap = { ...productSellerMetaMap };
     delete nextSellerMetaMap[productId];
+    const nextNoCouponIds = noCouponIdsRef.current.filter((id) => id !== productId);
+    noCouponIdsRef.current = nextNoCouponIds;
+    setNoCouponProductIds(nextNoCouponIds);
     setProductVariantsMap(nextVariantsMap);
     setProductSellerMetaMap(nextSellerMetaMap);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
@@ -3764,6 +3836,7 @@ export default function App() {
       images: normalizeImageList(draft.images),
       color_variants: cleanVariants,
       return_policy: existing?.return_policy ?? '',
+      noCoupons: existing?.noCoupons ?? false,
       reviews: existing?.reviews || [],
       sellerId: seller.id,
       sellerShopName: seller.shopName,

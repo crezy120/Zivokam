@@ -451,6 +451,14 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   </span>
                 </div>
 
+                {product.noCoupons && (
+                  <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    {lang === 'hi'
+                      ? 'स्पेशल ऑफर कीमत — इस प्रोडक्ट पर अतिरिक्त कूपन लागू नहीं होगा।'
+                      : 'Special offer price — additional coupons do not apply on this item.'}
+                  </p>
+                )}
+
                 {colorVariants.length > 0 && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between text-xs">
