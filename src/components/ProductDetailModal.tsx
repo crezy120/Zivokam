@@ -12,6 +12,7 @@ import {
   Plus,
   RotateCcw,
   Share2,
+  Sparkles,
   Star,
   X,
 } from 'lucide-react';
@@ -27,6 +28,8 @@ import {
 import { AppLang, localizeCategoryName, UI_DICT } from '../utils/i18n';
 import { SafeImage } from './SafeImage';
 import { TintedProductImage } from './common/TintedProductImage';
+import { LiveTrialRoomModal } from './LiveTrialRoomModal';
+import { isFashionTryOnEligible } from '../utils/tryOnCutout';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -91,6 +94,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     items: Array<{ src: string; user: string; rating: number; comment: string }>;
     index: number;
   } | null>(null);
+  const [trialRoomOpen, setTrialRoomOpen] = useState(false);
 
   useEffect(() => {
     if (!product) return;
@@ -110,6 +114,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     setReviewFilter('all');
     setDescExpanded(false);
     setPhotoLightbox(null);
+    setTrialRoomOpen(false);
     modalBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [product, initialColorId]);
 
@@ -148,6 +153,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     product.return_policy && product.return_policy.trim()
       ? product.return_policy
       : settings.returnPolicy;
+  const canTryOnLive = isFashionTryOnEligible(product);
 
   const handleDesktopZoomMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (window.innerWidth < 768) return;
@@ -357,6 +363,38 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                 </div>
               )}
               <p className="text-[11px] text-slate-400 text-center">{t.zoomHint}</p>
+
+              {canTryOnLive && (
+                <button
+                  type="button"
+                  onClick={() => setTrialRoomOpen(true)}
+                  className="group w-full text-left p-3.5 rounded-2xl bg-slate-950 hover:bg-slate-900 border border-slate-800 text-white flex items-center justify-between gap-3 shadow-md transition"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0 group-hover:scale-105 transition-transform">
+                      <Camera className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">
+                          {lang === 'hi'
+                            ? 'Apna Kapda Trial Karein!'
+                            : 'Try This Look Live!'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
+                        {lang === 'hi'
+                          ? 'Sochna kya? Circle mein khade ho jao aur live mirror mein color try karo.'
+                          : 'Why guess? Stand in the circle & check colors in your front mirror.'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1.5 rounded-xl bg-white text-slate-950 text-[11px] font-extrabold shrink-0 whitespace-nowrap group-hover:bg-emerald-300 transition">
+                    {lang === 'hi' ? 'Trial Kholo' : 'Try On'}
+                  </span>
+                </button>
+              )}
 
               {similarStrict.length > 0 && onSelectProduct && (
                 <div className="pt-2 border-t border-slate-100 space-y-2">
@@ -1147,6 +1185,29 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
           </div>
         </div>
       )}
+
+      <LiveTrialRoomModal
+        open={trialRoomOpen}
+        product={product}
+        settings={settings}
+        lang={lang}
+        selectedColorId={selectedColorId}
+        selectedSize={selectedSize}
+        onSelectColor={(variant) => {
+          setSelectedColorId(variant.id);
+          if (variant.images.length > 0) {
+            setSelectedImage(variant.images[0]);
+          } else if (product.images?.[0]) {
+            setSelectedImage(product.images[0]);
+          }
+        }}
+        onAddToCart={(opts) => {
+          onAddToCart(product.id, qty, false, opts);
+          onClose();
+        }}
+        onClose={() => setTrialRoomOpen(false)}
+        onToast={onToast}
+      />
     </div>
   );
 };
