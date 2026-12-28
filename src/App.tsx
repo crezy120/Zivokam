@@ -111,6 +111,7 @@ import {
 } from './utils/i18n';
 import { CategoryIcon, SafeImage } from './components/SafeImage';
 import { TintedProductImage } from './components/common/TintedProductImage';
+import { OfferCountdown } from './components/common/OfferCountdown';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { CartDrawer } from './components/CartDrawer';
 import { PolicyModal, PolicyTabKey } from './components/PolicyModal';
@@ -248,6 +249,7 @@ function toDbProduct(
   | 'approvalStatus'
   | 'rejectionReason'
   | 'noCoupons'
+  | 'saleEndsAt'
 > {
   const {
     color_variants: _omitVariants,
@@ -257,6 +259,7 @@ function toDbProduct(
     approvalStatus: _s4,
     rejectionReason: _s5,
     noCoupons: _s6,
+    saleEndsAt: _s7,
     ...rest
   } = prod;
   return rest;
@@ -266,13 +269,15 @@ function mergeMetadataIntoProducts(
   prodList: Product[],
   variantsMap: ProductVariantsMap,
   sellerMetaMap: ProductSellerMetaMap,
-  noCouponIds: string[] = []
+  noCouponIds: string[] = [],
+  saleEndsMap: Record<string, string> = {}
 ): Product[] {
   const noCouponSet = new Set(noCouponIds.filter(Boolean));
   return prodList.map((p) => {
     const mappedVariants = variantsMap[p.id];
     const mappedSeller = sellerMetaMap[p.id];
     const isNoCoupon = noCouponSet.has(p.id);
+    const saleEndsAt = saleEndsMap[p.id] || '';
     return {
       ...p,
       ...(Array.isArray(mappedVariants) && mappedVariants.length > 0
@@ -288,6 +293,7 @@ function mergeMetadataIntoProducts(
           }
         : {}),
       ...(isNoCoupon ? { noCoupons: true } : { noCoupons: false }),
+      ...(saleEndsAt ? { saleEndsAt } : { saleEndsAt: '' }),
     };
   });
 }
@@ -329,6 +335,10 @@ export default function App() {
     const raw = loadJson<unknown>(STORAGE_KEYS.NO_COUPON_PRODUCTS, []);
     return Array.isArray(raw) ? raw.map((x) => String(x || '').trim()).filter(Boolean) : [];
   });
+  const [productSaleEndsMap, setProductSaleEndsMap] = useState<Record<string, string>>(() => {
+    const raw = loadJson<unknown>(STORAGE_KEYS.PRODUCT_SALE_ENDS, {});
+    return raw && typeof raw === 'object' ? (raw as Record<string, string>) : {};
+  });
   const [products, setProducts] = useState<Product[]>(() => {
     const cachedProds = loadJson(STORAGE_KEYS.PRODUCTS, hasBootCloudCreds ? [] : INITIAL_PRODUCTS);
     const cachedVariants = loadJson<ProductVariantsMap>(STORAGE_KEYS.PRODUCT_VARIANTS, {});
@@ -337,11 +347,17 @@ export default function App() {
     const cachedNoCouponIds = Array.isArray(cachedNoCouponRaw)
       ? cachedNoCouponRaw.map((x) => String(x || '').trim()).filter(Boolean)
       : [];
+    const cachedSaleEndsRaw = loadJson<unknown>(STORAGE_KEYS.PRODUCT_SALE_ENDS, {});
+    const cachedSaleEnds =
+      cachedSaleEndsRaw && typeof cachedSaleEndsRaw === 'object'
+        ? (cachedSaleEndsRaw as Record<string, string>)
+        : {};
     return mergeMetadataIntoProducts(
       cachedProds,
       cachedVariants,
       cachedSellerMeta,
-      cachedNoCouponIds
+      cachedNoCouponIds,
+      cachedSaleEnds
     );
   });
   const [orderMetaMap, setOrderMetaMap] = useState<OrderMetaMap>(() =>
@@ -560,6 +576,10 @@ export default function App() {
   useEffect(
     () => saveJson(STORAGE_KEYS.NO_COUPON_PRODUCTS, noCouponProductIds),
     [noCouponProductIds]
+  );
+  useEffect(
+    () => saveJson(STORAGE_KEYS.PRODUCT_SALE_ENDS, productSaleEndsMap),
+    [productSaleEndsMap]
   );
   useEffect(() => saveJson(STORAGE_KEYS.MARKETPLACE_CONFIG, marketplaceConfig), [marketplaceConfig]);
   useEffect(() => saveJson(STORAGE_KEYS.SELLERS, sellers), [sellers]);
@@ -1037,6 +1057,9 @@ export default function App() {
   const noCouponIdsRef = useRef<string[]>(noCouponProductIds);
   noCouponIdsRef.current = noCouponProductIds;
 
+  const productSaleEndsRef = useRef<Record<string, string>>(productSaleEndsMap);
+  productSaleEndsRef.current = productSaleEndsMap;
+
   const pullFromCloudWithClient = useCallback(
     async (client: SupabaseClient, silent = false) => {
       const pullEpoch = cloudPullEpochRef.current;
@@ -1064,6 +1087,7 @@ export default function App() {
         let latestVariantsMap: ProductVariantsMap = {};
         let latestSellerMetaMap: ProductSellerMetaMap = marketplaceSnapshotRef.current.productSellerMetaMap;
         let latestNoCouponIds: string[] = noCouponIdsRef.current;
+        let latestSaleEndsMap: Record<string, string> = productSaleEndsRef.current;
         let latestOrderMetaMap: OrderMetaMap = walletReferralSnapshotRef.current.orderMetaMap;
         if (stateRow?.payload) {
           const p = stateRow.payload as {
@@ -1079,6 +1103,7 @@ export default function App() {
             stockNotifyRequests?: StockNotifyMap;
             productVariantsMap?: ProductVariantsMap;
             noCouponProductIds?: string[];
+            productSaleEndsMap?: Record<string, string>;
             marketplaceConfig?: MarketplaceConfig;
             sellers?: SellerAccount[];
             productSellerMetaMap?: ProductSellerMetaMap;
@@ -1168,6 +1193,18 @@ export default function App() {
             noCouponIdsRef.current = latestNoCouponIds;
             setNoCouponProductIds(latestNoCouponIds);
           }
+          if (p.productSaleEndsMap && typeof p.productSaleEndsMap === 'object') {
+            const cleanEnds: Record<string, string> = {};
+            Object.entries(p.productSaleEndsMap).forEach(([pid, val]) => {
+              const str = String(val || '').trim();
+              if (pid && str && Number.isFinite(Date.parse(str))) {
+                cleanEnds[pid] = str;
+              }
+            });
+            latestSaleEndsMap = cleanEnds;
+            productSaleEndsRef.current = cleanEnds;
+            setProductSaleEndsMap(cleanEnds);
+          }
           if (Array.isArray(p.categoryRequests)) {
             setCategoryRequests(p.categoryRequests);
           }
@@ -1210,7 +1247,8 @@ export default function App() {
               prodRows.map(normalizeProductRow),
               latestVariantsMap,
               latestSellerMetaMap,
-              latestNoCouponIds
+              latestNoCouponIds,
+              latestSaleEndsMap
             );
             const cloudIds = new Set(normalizedCloud.map((cp) => cp.id));
 
@@ -1465,6 +1503,7 @@ export default function App() {
           stockNotifyRequests: nextStockNotifyRequests,
           productVariantsMap: nextProductVariants,
           noCouponProductIds: noCouponIdsRef.current,
+          productSaleEndsMap: productSaleEndsRef.current,
           marketplaceConfig: marketplaceOverrides?.marketplaceConfig ?? snap.marketplaceConfig,
           sellers: marketplaceOverrides?.sellers ?? snap.sellers,
           productSellerMetaMap:
@@ -1508,6 +1547,7 @@ export default function App() {
           stockNotifyRequests,
           productVariantsMap,
           noCouponProductIds: noCouponIdsRef.current,
+          productSaleEndsMap: productSaleEndsRef.current,
           marketplaceConfig,
           sellers,
           productSellerMetaMap,
@@ -3346,6 +3386,16 @@ export default function App() {
     noCouponIdsRef.current = nextNoCouponIds;
     setNoCouponProductIds(nextNoCouponIds);
 
+    const nextSaleEndsMap: Record<string, string> = { ...productSaleEndsRef.current };
+    const cleanEndStr = String(savedProd.saleEndsAt || '').trim();
+    if (cleanEndStr && Number.isFinite(Date.parse(cleanEndStr))) {
+      nextSaleEndsMap[savedProd.id] = cleanEndStr;
+    } else {
+      delete nextSaleEndsMap[savedProd.id];
+    }
+    productSaleEndsRef.current = nextSaleEndsMap;
+    setProductSaleEndsMap(nextSaleEndsMap);
+
     pendingSavedProductsRef.current.set(savedProd.id, {
       product: savedProd,
       expiresAt: Date.now() + 25_000,
@@ -3519,6 +3569,10 @@ export default function App() {
     const nextNoCouponIds = noCouponIdsRef.current.filter((id) => id !== productId);
     noCouponIdsRef.current = nextNoCouponIds;
     setNoCouponProductIds(nextNoCouponIds);
+    const nextSaleEndsMap: Record<string, string> = { ...productSaleEndsRef.current };
+    delete nextSaleEndsMap[productId];
+    productSaleEndsRef.current = nextSaleEndsMap;
+    setProductSaleEndsMap(nextSaleEndsMap);
     setProductVariantsMap(nextVariantsMap);
     setProductSellerMetaMap(nextSellerMetaMap);
     setProducts((prev) => prev.filter((p) => p.id !== productId));
@@ -3837,6 +3891,7 @@ export default function App() {
       color_variants: cleanVariants,
       return_policy: existing?.return_policy ?? '',
       noCoupons: existing?.noCoupons ?? false,
+      saleEndsAt: existing?.saleEndsAt || '',
       reviews: existing?.reviews || [],
       sellerId: seller.id,
       sellerShopName: seller.shopName,
@@ -6557,6 +6612,9 @@ export default function App() {
                       </div>
 
                       <div className="space-y-2.5">
+                        {p.saleEndsAt && (
+                          <OfferCountdown endsAt={p.saleEndsAt} variant="compact" lang={lang} />
+                        )}
                         <div className="flex items-baseline gap-2 tabular-nums">
                           <span className="text-base sm:text-lg font-extrabold text-brand">
                             ₹{p.price}

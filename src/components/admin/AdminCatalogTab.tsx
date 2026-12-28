@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Download,
   Link2,
@@ -16,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Category, Product, ProductColorVariant, StockNotifyMap } from '../../types/store';
+import { OfferCountdown } from '../common/OfferCountdown';
 import { STORAGE_BUCKET_SQL } from '../../data/defaults';
 import {
   compressProductPhotoToDataUrl,
@@ -157,6 +159,38 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
   const [description, setDescription] = useState('');
   const [returnPolicy, setReturnPolicy] = useState('');
   const [noCoupons, setNoCoupons] = useState(false);
+  const [saleEndsLocal, setSaleEndsLocal] = useState('');
+
+  const toDatetimeLocalValue = (iso?: string): string => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+      d.getHours()
+    )}:${pad(d.getMinutes())}`;
+  };
+
+  const applyTimerPreset = (mode: '24h' | '3d' | 'newyear' | 'clear') => {
+    if (mode === 'clear') {
+      setSaleEndsLocal('');
+      return;
+    }
+    const now = new Date();
+    let target: Date;
+    if (mode === '24h') {
+      target = new Date(now.getTime() + 24 * 3600 * 1000);
+    } else if (mode === '3d') {
+      target = new Date(now.getTime() + 3 * 24 * 3600 * 1000);
+    } else {
+      const targetYear = now.getMonth() === 11 ? now.getFullYear() + 1 : now.getFullYear();
+      target = new Date(targetYear, 0, 1, 23, 59, 0);
+      if (target.getTime() <= now.getTime()) {
+        target = new Date(now.getFullYear() + 1, 0, 1, 23, 59, 0);
+      }
+    }
+    setSaleEndsLocal(toDatetimeLocalValue(target.toISOString()));
+  };
 
   const [prodFilter, setProdFilter] = useState('');
   const [stockFilter, setStockFilter] = useState<'ALL' | 'OUT' | 'LOW' | 'DEMAND'>('ALL');
@@ -418,6 +452,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setDescription('');
     setReturnPolicy('');
     setNoCoupons(false);
+    setSaleEndsLocal('');
   };
 
   const startEditProduct = (p: Product) => {
@@ -446,6 +481,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
     setDescription(p.description || '');
     setReturnPolicy(p.return_policy || '');
     setNoCoupons(Boolean(p.noCoupons));
+    setSaleEndsLocal(toDatetimeLocalValue(p.saleEndsAt));
     window.scrollTo({ top: 240, behavior: 'smooth' });
   };
 
@@ -530,6 +566,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           description: description.trim(),
           return_policy: returnPolicy.trim(),
           noCoupons,
+          saleEndsAt: saleEndsLocal ? new Date(saleEndsLocal).toISOString() : '',
         },
         editingId || undefined
       );
@@ -1680,6 +1717,62 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
           </div>
         </label>
 
+        <div className="p-3.5 rounded-xl border border-rose-200 bg-rose-50/60 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Clock className="w-4 h-4 text-rose-600 shrink-0" />
+              <span className="text-xs font-extrabold text-rose-950">
+                Offer Countdown Timer (Optional)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyTimerPreset('24h')}
+                className="px-2 py-1 rounded-lg bg-white border border-rose-200 text-[10px] font-bold text-rose-800 hover:bg-rose-100"
+              >
+                +24 Hours
+              </button>
+              <button
+                type="button"
+                onClick={() => applyTimerPreset('3d')}
+                className="px-2 py-1 rounded-lg bg-white border border-rose-200 text-[10px] font-bold text-rose-800 hover:bg-rose-100"
+              >
+                +3 Days
+              </button>
+              <button
+                type="button"
+                onClick={() => applyTimerPreset('newyear')}
+                className="px-2 py-1 rounded-lg bg-rose-600 text-white text-[10px] font-bold hover:bg-rose-700"
+              >
+                New Year (1 Jan)
+              </button>
+              {saleEndsLocal && (
+                <button
+                  type="button"
+                  onClick={() => applyTimerPreset('clear')}
+                  className="px-2 py-1 rounded-lg bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-700 hover:bg-slate-200"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <input
+              type="datetime-local"
+              value={saleEndsLocal}
+              onChange={(e) => setSaleEndsLocal(e.target.value)}
+              className="px-3 py-2 text-xs font-bold bg-white border border-rose-200 rounded-xl outline-none focus:border-rose-500"
+            />
+            <span className="text-[11px] font-medium text-rose-900">
+              {saleEndsLocal
+                ? 'Live countdown Product Card aur Product Page par chalega.'
+                : 'Date set karein ya upar se New Year preset chunein — khaali rakhne par timer band rahega.'}
+            </span>
+          </div>
+        </div>
+
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -1870,6 +1963,7 @@ export const AdminCatalogTab: React.FC<AdminCatalogTabProps> = ({
                           NO COUPON
                         </span>
                       )}
+                      {p.saleEndsAt && <OfferCountdown endsAt={p.saleEndsAt} variant="admin" />}
                     </p>
                     {p.color_variants && p.color_variants.length > 0 && (
                       <div className="flex items-center gap-1.5 pt-0.5 flex-wrap">

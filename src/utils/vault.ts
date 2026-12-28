@@ -34,6 +34,7 @@ export const STORAGE_KEYS = {
   ORDER_TRACKING: 'zivora_order_tracking_v1',
   PRODUCT_VARIANTS: 'zivora_product_variants_v1',
   NO_COUPON_PRODUCTS: 'zivora_no_coupon_products_v1',
+  PRODUCT_SALE_ENDS: 'zivora_product_sale_ends_v1',
   SAVED_ADDRESSES: 'zivora_customer_addresses_v1',
   STOCK_NOTIFY_REQUESTS: 'zivora_stock_notify_v1',
   MARKETPLACE_CONFIG: 'zivora_marketplace_cfg_v1',

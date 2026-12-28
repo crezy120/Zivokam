@@ -73,6 +73,7 @@ export interface Product {
   approvalStatus?: ProductApprovalStatus;
   rejectionReason?: string;
   noCoupons?: boolean;
+  saleEndsAt?: string;
 }
 
 export interface CartItem {

@@ -27,6 +27,7 @@ import {
 import { AppLang, localizeCategoryName, UI_DICT } from '../utils/i18n';
 import { SafeImage } from './SafeImage';
 import { TintedProductImage } from './common/TintedProductImage';
+import { OfferCountdown } from './common/OfferCountdown';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -450,6 +451,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       : `${t.inStockPrefix} · ${product.stock} ${t.leftSuffix}`}
                   </span>
                 </div>
+
+                {product.saleEndsAt && (
+                  <OfferCountdown endsAt={product.saleEndsAt} variant="banner" lang={lang} />
+                )}
 
                 {product.noCoupons && (
                   <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
